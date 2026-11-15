@@ -242,6 +242,31 @@ scrape_configs:
           - ikuai-exporter:9101   # home
 ```
 
+### 告警规则
+
+仓库里带了一份可直接用的规则：[`deploy/prometheus/ikuai-alerts.yaml`](deploy/prometheus/ikuai-alerts.yaml)。
+
+```yaml
+# /etc/prometheus/prometheus.yml
+rule_files:
+  - /etc/prometheus/rules/ikuai-alerts.yaml
+```
+
+| 告警 | 触发条件 | 级别 | 含义 |
+|---|---|---|---|
+| `IkuaiExporterDown` | `up == 0` 持续 3m | critical | **采集机本身挂了**（最该有却常常缺的一条） |
+| `IkuaiRouterUnreachable` | `ikuai_up == 0` 持续 5m | critical | 路由器不可达 |
+| `IkuaiBreakerOpen` | `ikuai_breaker_state == 1` 持续 5m | critical | 熔断器打开，指标停在上一份成功数据上 |
+| `IkuaiRouterRestarted` | `delta(ikuai_uptime_seconds[10m]) < 0` | info | 路由器重启过（固件升级 / 掉电） |
+| `IkuaiHighMemory` | 内存使用率 > 90% 持续 10m | warning | 内存吃满 |
+| `IkuaiHighCpu` | CPU > 90% 持续 15m | warning | 转发压力或异常流量 |
+| `IkuaiRequestErrors` | 15 分钟内出现非 200 响应 | warning | 采集请求开始出错 |
+| `IkuaiExporterMemoryHigh` | exporter 自身常驻内存 > 200MB 持续 15m | warning | exporter 在漏内存 |
+| `IkuaiBuildInfoUnknown` | `app_build_info{commit="unknown"}` | warning | 构建信息缺失（防 v1.2.1 那类回归） |
+
+> `ikuai_uptime_seconds` 是**路由器**的 uptime，跨 exporter 容器重启不归零，
+> 所以它的下跌只可能来自路由器自己重启。
+
 ---
 
 ## 本地开发

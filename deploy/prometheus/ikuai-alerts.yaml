@@ -1,0 +1,136 @@
+# ikuai_exporter 的 Prometheus 告警规则。
+#
+# 全部基于 exporter 自带的指标，不需要额外的 exporter 或 sidecar。
+#
+# 用法一（Prometheus 原生 rule_files）：
+#
+#   rule_files:
+#     - /etc/prometheus/rules/ikuai-alerts.yaml
+#
+# 用法二（Prometheus Operator）：
+#
+#   kubectl apply -f deploy/prometheus/ikuai-alerts.yaml
+#
+# 改 job 名：规则里用 job=~"ikuai.*" 匹配 exporter 自身的抓取任务，
+# 按你的实际 job 名调整即可。
+groups:
+  - name: ikuai-exporter
+    interval: 1m
+    rules:
+      # ── exporter 自身 ────────────────────────────────────────────────
+      # 采集机进程没了、容器崩了时，下面所有指标会一起消失，
+      # 而「没有数据」本身不触发任何告警——所以这条必须单独设。
+      - alert: IkuaiExporterDown
+        expr: up{job=~"ikuai.*"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ikuai_exporter 抓取失败"
+          description: >-
+            实例 {{ $labels.instance }} 已连续 3 分钟抓不到 /metrics。
+            采集机本身可能已停机（进程退出、容器挂了、端口被占）。
+
+      # ── 路由器可达性 ────────────────────────────────────────────────
+      # ikuai_up 表达的是「/monitoring/system 这个端点有没有响应成功」，
+      # 不是「每一个采集接口都成功」。
+      - alert: IkuaiRouterUnreachable
+        expr: ikuai_up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "iKuai 路由器 {{ $labels.router }} 不可达"
+          description: >-
+            路由器的 /monitoring/system 连续 5 分钟没有响应成功。
+            先看 exporter 日志里的错误文本，再确认路由器与链路。
+
+      # ── 熔断器打开 ─────────────────────────────────────────────────
+      # 熔断打开意味着对路由器的请求已经连续失败到阈值，
+      # 此时所有指标都停留在上一次成功的那份数据上。
+      - alert: IkuaiBreakerOpen
+        expr: ikuai_breaker_state == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "iKuai 熔断器已打开"
+          description: >-
+            exporter 对该路由器的请求连续失败，熔断器已打开。
+            恢复后指标会自动回到实时值。
+
+      # ── 路由器重启 ─────────────────────────────────────────────────
+      # ikuai_uptime_seconds 是**路由器**的 uptime，跨 exporter 容器重启不归零，
+      # 所以它的下跌只可能来自路由器自己重启（固件升级、掉电、被重启）。
+      - alert: IkuaiRouterRestarted
+        expr: delta(ikuai_uptime_seconds[10m]) < 0
+        labels:
+          severity: info
+        annotations:
+          summary: "iKuai 路由器 {{ $labels.router }} 重启过"
+          description: >-
+            路由器 uptime 在 10 分钟内变小，说明它重启过。
+            若是固件升级导致，属预期；否则要查是不是掉电。
+
+      # ── 资源水位 ───────────────────────────────────────────────────
+      - alert: IkuaiHighMemory
+        expr: ikuai_memory_used_kibibytes / ikuai_memory_total_kibibytes > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "iKuai {{ $labels.router }} 内存使用率超过 90%"
+          description: >-
+            内存长期吃满通常意味着连接表或日志缓冲涨上去了，
+            严重时会触发进程重启。
+
+      - alert: IkuaiHighCpu
+        expr: max by (router) (ikuai_cpu_usage_ratio) > 0.9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "iKuai {{ $labels.router }} CPU 使用率超过 90%"
+          description: >-
+            可能是转发压力或异常流量。CPU 高本身不等于故障，
+            但持续 15 分钟说明不是瞬时尖峰。
+
+      # ── 请求错误 ───────────────────────────────────────────────────
+      # ikuai_requests_total 带 status_code 标签，所以能直接区分成功与失败。
+      - alert: IkuaiRequestErrors
+        expr: increase(ikuai_requests_total{status_code!="200"}[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "iKuai {{ $labels.target }} 出现非 200 响应"
+          description: >-
+            15 分钟内出现了非 200 的响应。status_code 标签见告警自身的
+            status_code 与 target 标签。
+
+      # ── exporter 自身资源 ──────────────────────────────────────────
+      # ikuai_exporter 注册了完整的 Go runtime / process 指标，
+      # 所以这里可以直接判断它是不是在漏内存。
+      - alert: IkuaiExporterMemoryHigh
+        expr: process_resident_memory_bytes > 209715200
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ikuai_exporter 自身内存超过 200MB"
+          description: >-
+            exporter 进程常驻内存持续偏高。正常值在 20MB 上下，
+            持续上涨说明有泄漏。
+
+      # ── 版本信息回归 ───────────────────────────────────────────────
+      # v1.2.1 修的就是「app_build_info 的 commit 恒为 unknown」。
+      # 这条规则把那个回归钉死：再出现 unknown 就立刻报出来。
+      - alert: IkuaiBuildInfoUnknown
+        expr: app_build_info{commit="unknown"} == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ikuai_exporter 的构建信息缺失"
+          description: >-
+            app_build_info 的 commit 标签是 unknown，说明构建时没有注入
+            版本信息，线上无法判断跑的是哪个构建。

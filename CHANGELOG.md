@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Prometheus 告警规则**：新增 `deploy/prometheus/ikuai-alerts.yaml`，9 条规则，
+  全部基于 exporter 自带的指标，不需要额外的 exporter 或 sidecar。
+  覆盖：采集机挂掉（`up == 0`）、路由器不可达、熔断器打开、路由器重启、
+  内存/CPU 水位、采集请求出错、exporter 自身内存、以及 `app_build_info`
+  的 commit 变回 unknown 的回归防护。
+  规则里的每个指标名与 label 名都对着线上真实 `/metrics` 校验过。
+
+  与同项目里另一套 exporter（`miwifi_exporter`）的告警规则保持同一套结构与
+  分级口径，两个仓库的规则可以互相参照。
+
 ## v1.2.2
 
 ### Fixed
