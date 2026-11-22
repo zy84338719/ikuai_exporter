@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- **依赖升级**：oekit 全家桶跟进最新——bootstrap v0.7.11 → v0.7.14、
+  concurrency v0.36.1 → v0.40.0、core v0.15.3 → v0.18.0、
+  httpx v0.12.0 → v0.14.0、logx v0.11.0 → v0.12.1、
+  metrics v0.4.0 → v0.4.3、pkg v0.48.0 → v0.57.0、
+  registry v0.6.0 → v0.8.3；ikuai-api 维持 v1.3.4。
+  `make check`（gofmt/vet/race）与 `GOWORK=off go build/test` 全绿。
+
 ### Added
 
 - **Prometheus 告警规则**：新增 `deploy/prometheus/ikuai-alerts.yaml`，9 条规则，
