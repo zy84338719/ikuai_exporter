@@ -88,12 +88,18 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 | `ikuai_online_users_total` | Gauge | 在线用户总数 |
 | `ikuai_connections_total` | Gauge | 活跃连接总数 |
 | `ikuai_connections{protocol}` | Gauge | 按协议/状态的连接数（tcp/udp/icmp） |
-| `ikuai_interface_up{interface,ip_addr,comment}` | Gauge | iKuai **线路检测**结果（1=检测成功）。只有 WAN 线路参与检测，**LAN 接口恒为 0**——这个 0 表示「没有成功的线路检测」，无法区分「未参与检测」与「检测失败」，**不能用来判断 LAN 链路状态** |
+| `ikuai_interface_up{interface,ip_addr,comment}` | Gauge | iKuai **线路检测**结果（1=检测成功）。只有 WAN 线路参与检测，**LAN 接口恒为 0**——这个 0 表示「没有成功的线路检测」，无法区分「未参与检测」与「检测失败」，**不能用来判断 LAN 链路状态**（判断物理链路请用 `ikuai_interface_link_up`） |
 | `ikuai_interface_upload_bytes_total{interface,ip_addr,comment}` | Counter | 接口累计上传字节数 |
 | `ikuai_interface_download_bytes_total{interface,ip_addr,comment}` | Counter | 接口累计下载字节数 |
 | `ikuai_interface_upload_speed_bytes{interface,ip_addr,comment}` | Gauge | 接口实时上传速率（bytes/s） |
 | `ikuai_interface_download_speed_bytes{interface,ip_addr,comment}` | Gauge | 接口实时下载速率（bytes/s） |
 | `ikuai_interface_connections{interface,ip_addr,comment}` | Gauge | 接口活跃连接数 |
+| `ikuai_interface_link_up{interface,eth}` | Gauge | **物理链路状态**（1=载波在）。来自 `/monitoring/interfaces-physical`，LAN 口也覆盖——与 `ikuai_interface_up`（线路检测）语义不同。`eth` 为内核设备名（eth0…vnet），vnet 的 `interface` 标签原样透传固件给的 `"Null"` |
+| `ikuai_interface_speed_mbps{interface,eth}` | Gauge | 物理链路协商速率（Mbit/s；链路 down 时为 0） |
+| `ikuai_interface_duplex{interface,eth}` | Gauge | 双工模式（1=全双工，固件原样导出） |
+| `ikuai_wan_rtt_ms{interface}` | Gauge | WAN 最新 RTT（毫秒）。来自 `/monitoring/interfaces-traffic` 的一分钟历史，只取每个接口**最新一个采样点**（Prometheus 自己存历史） |
+| `ikuai_wan_jitter_ms{interface}` | Gauge | WAN 最新抖动（毫秒），同上 |
+| `ikuai_wan_drop_rate{interface}` | Gauge | WAN 最新丢包率。**固件未文档化单位**，实测取值 0–100 按百分比理解；采样点缺该字段时**不发指标**（而非发 0） |
 | `ikuai_devices_online_total` | Gauge | 在线 LAN 设备总数 |
 | `ikuai_device_info{mac,hostname,ip_addr,interface,comment}` | Gauge | 设备信息（值恒为 1） |
 | `ikuai_device_upload_bytes_total{mac,ip_addr}` | Counter | 设备累计上传字节数 |

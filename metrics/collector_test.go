@@ -503,10 +503,10 @@ func TestParseConnectNum(t *testing.T) {
 	}
 }
 
-// TestCollectRunsLanesInParallel asserts the three collection lanes really
+// TestCollectRunsLanesInParallel asserts the five collection lanes really
 // run concurrently.
 //
-// Each endpoint answers after 250ms, so a serial collector needs ~750ms for
+// Each endpoint answers after 250ms, so a serial collector needs ~1250ms for
 // one scrape while a parallel one needs ~250ms. The bound below is generous
 // enough to survive a loaded CI while still failing on a serial regression.
 func TestCollectRunsLanesInParallel(t *testing.T) {
@@ -520,6 +520,10 @@ func TestCollectRunsLanesInParallel(t *testing.T) {
 			_, _ = w.Write([]byte(systemOK))
 		case strings.HasSuffix(r.URL.Path, "/monitoring/interfaces-status"):
 			_, _ = w.Write([]byte(`{"code":0,"results":{"iface_check":[{"interface":"wan1","result":"success"}],"iface_stream":[{"interface":"wan1","ip_addr":"1.2.3.4","comment":"","total_up":10,"total_down":20,"upload":1,"download":2,"connect_num":"3"}]}}`))
+		case strings.HasSuffix(r.URL.Path, "/monitoring/interfaces-traffic"):
+			_, _ = w.Write([]byte(wanQualityOK))
+		case strings.HasSuffix(r.URL.Path, "/monitoring/interfaces-physical"):
+			_, _ = w.Write([]byte(physicalOK))
 		case strings.HasSuffix(r.URL.Path, "/monitoring/clients-online"):
 			_, _ = w.Write([]byte(`{"code":0,"results":{"data":[{"mac":"aa:bb:cc:dd:ee:ff","hostname":"pc","ip_addr":"192.168.1.10","interface":"lan1","comment":"","total_up":1,"total_down":2,"upload":0,"download":0,"connect_num":0}]}}`))
 		default:
@@ -534,9 +538,9 @@ func TestCollectRunsLanesInParallel(t *testing.T) {
 	values := collectValues(t, c)
 	elapsed := time.Since(start)
 
-	// Serial would be 3×250ms; parallel is one lane's 250ms.
+	// Serial would be 5×250ms; parallel is one lane's 250ms.
 	if elapsed >= 600*time.Millisecond {
-		t.Errorf("scrape took %s, want well under 3×%s — the lanes do not run in parallel", elapsed, delay)
+		t.Errorf("scrape took %s, want well under 5×%s — the lanes do not run in parallel", elapsed, delay)
 	}
 
 	// 每一路都要有各自的指标——并行不能只看耗时：某一路被漏掉的话耗时照样
@@ -545,6 +549,8 @@ func TestCollectRunsLanesInParallel(t *testing.T) {
 		"ikuai_uptime_seconds",       // system 路
 		"ikuai_interface_up",         // interfaces 路
 		"ikuai_devices_online_total", // clients 路
+		"ikuai_wan_rtt_ms",           // WAN 质量路
+		"ikuai_interface_link_up",    // 物理链路路
 	} {
 		found := false
 		for desc := range values {

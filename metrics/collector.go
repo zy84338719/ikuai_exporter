@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -169,6 +170,44 @@ type v4InterfacesData struct {
 	IFaceStream []v4IFaceStream `json:"iface_stream"`
 }
 
+// v4WanStatPoint is one sample of /monitoring/interfaces-traffic's
+// results.wans_stat_history — a one-minute WAN quality sample. upload and
+// download are strings in the firmware's payload and carry no metric here
+// (the interfaces-status lane already exports traffic), so they are omitted.
+//
+// rtt/jitter/drop_rate are pointers because the real firmware occasionally
+// omits them from individual samples (observed: 2 of 61 points on a
+// 4.0.317 router) — a plain float64 would silently report 0 for "no reading".
+type v4WanStatPoint struct {
+	Interface string   `json:"interface"`
+	Timestamp int64    `json:"timestamp"`
+	RTT       *float64 `json:"rtt"`
+	Jitter    *float64 `json:"jitter"`
+	DropRate  *float64 `json:"drop_rate"`
+}
+
+// v4InterfacesTrafficData mirrors /monitoring/interfaces-traffic's data object.
+type v4InterfacesTrafficData struct {
+	WansStatHistory []v4WanStatPoint `json:"wans_stat_history"`
+}
+
+// v4EtherInfo mirrors one entry of /monitoring/interfaces-physical's
+// results.ether_info map (keyed eth0…eth3, vnet). link/speed/duplex are
+// numbers on real firmware; the virtual bridge reports its interface as the
+// literal string "Null".
+type v4EtherInfo struct {
+	MAC       string  `json:"mac"`
+	Interface string  `json:"interface"`
+	Link      float64 `json:"link"`
+	Speed     float64 `json:"speed"`
+	Duplex    float64 `json:"duplex"`
+}
+
+// v4InterfacesPhysicalData mirrors /monitoring/interfaces-physical's data object.
+type v4InterfacesPhysicalData struct {
+	EtherInfo map[string]v4EtherInfo `json:"ether_info"`
+}
+
 // v4Client mirrors one entry of /monitoring/clients-online.
 type v4Client struct {
 	Mac        string `json:"mac"`
@@ -216,6 +255,14 @@ type Collector struct {
 	ifaceUploadSpeed *prometheus.Desc
 	ifaceDlSpeed     *prometheus.Desc
 	ifaceConns       *prometheus.Desc
+
+	ifaceLinkUp *prometheus.Desc
+	ifaceSpeed  *prometheus.Desc
+	ifaceDuplex *prometheus.Desc
+
+	wanRTT      *prometheus.Desc
+	wanJitter   *prometheus.Desc
+	wanDropRate *prometheus.Desc
 
 	devicesTotal *prometheus.Desc
 	devInfo      *prometheus.Desc
@@ -270,6 +317,17 @@ func NewCollector(ns, router string, client *ikuaiapi.Client) *Collector {
 		ifaceDlSpeed:     lbl("interface_download_speed_bytes", "Current download speed in bytes/s", "interface", "ip_addr", "comment"),
 		ifaceConns:       lbl("interface_connections", "Active connections via interface", "interface", "ip_addr", "comment"),
 
+		// Physical link state, from /monitoring/interfaces-physical — unlike
+		// ifaceUp (the WAN line check) these cover LAN ports too.
+		ifaceLinkUp: lbl("interface_link_up", "1 if the port's physical link (carrier) is up; from /monitoring/interfaces-physical, covers LAN ports unlike ikuai_interface_up", "interface", "eth"),
+		ifaceSpeed:  lbl("interface_speed_mbps", "Negotiated physical link speed in Mbit/s", "interface", "eth"),
+		ifaceDuplex: lbl("interface_duplex", "Physical duplex mode as reported by the router (1 = full duplex)", "interface", "eth"),
+
+		// WAN quality, from /monitoring/interfaces-traffic's one-minute history.
+		wanRTT:      lbl("wan_rtt_ms", "Latest WAN round-trip time in milliseconds", "interface"),
+		wanJitter:   lbl("wan_jitter_ms", "Latest WAN jitter in milliseconds", "interface"),
+		wanDropRate: lbl("wan_drop_rate", "Latest WAN packet drop rate as reported by the router (observed 0–100; unit undocumented by the firmware, presumed percent)", "interface"),
+
 		devicesTotal: lblN("devices_online_total", "Number of online LAN devices"),
 		devInfo:      lbl("device_info", "LAN device info (always 1)", "mac", "hostname", "ip_addr", "interface", "comment"),
 		devUpTotal:   lbl("device_upload_bytes_total", "Total bytes uploaded by device", "mac", "ip_addr"),
@@ -299,6 +357,12 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.ifaceUploadSpeed
 	ch <- c.ifaceDlSpeed
 	ch <- c.ifaceConns
+	ch <- c.ifaceLinkUp
+	ch <- c.ifaceSpeed
+	ch <- c.ifaceDuplex
+	ch <- c.wanRTT
+	ch <- c.wanJitter
+	ch <- c.wanDropRate
 	ch <- c.devicesTotal
 	ch <- c.devInfo
 	ch <- c.devUpTotal
@@ -326,15 +390,16 @@ type laneResult struct {
 
 // Collect gathers one scrape.
 //
-// The three lanes run in parallel: the router answers /monitoring/system,
-// /monitoring/interfaces-status and the paged /monitoring/clients-online
-// walk independently, so a scrape costs the slowest lane instead of the sum
-// of all three. Each lane collects into its own slice and the main goroutine
-// emits them in a fixed order (system → interfaces → clients), so the scrape
-// surface stays deterministic.
+// The five lanes run in parallel: the router answers /monitoring/system,
+// /monitoring/interfaces-status, the paged /monitoring/clients-online walk,
+// /monitoring/interfaces-traffic and /monitoring/interfaces-physical
+// independently, so a scrape costs the slowest lane instead of the sum of
+// all five. Each lane collects into its own slice and the main goroutine
+// emits them in a fixed order (system → interfaces → clients → wan quality →
+// physical links), so the scrape surface stays deterministic.
 //
 // up keeps its meaning: it is decided by the system lane alone. The other
-// two lanes log their failures and emit nothing, exactly as before.
+// four lanes log their failures and emit nothing, exactly as before.
 func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -349,20 +414,24 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-// collectLanes fans the three collection lanes out concurrently.
+// collectLanes fans the five collection lanes out concurrently.
 //
 // syncx.FanInLimitCtx is ctx-aware: once the collection deadline passes, no
 // further lane is started. Slots come back in index order, so the emitted
-// order stays system → interfaces → clients.
+// order stays system → interfaces → clients → wan quality → physical links.
 func (c *Collector) collectLanes(ctx context.Context) []syncx.Slot[laneResult] {
-	return syncx.FanInLimitCtx(ctx, 3, 3, func(ctx context.Context, i int) (laneResult, error) {
+	return syncx.FanInLimitCtx(ctx, 5, 5, func(ctx context.Context, i int) (laneResult, error) {
 		switch i {
 		case 0:
 			return c.collectSystemLane(ctx)
 		case 1:
 			return c.collectInterfacesLane(ctx)
-		default:
+		case 2:
 			return c.collectClientsLane(ctx)
+		case 3:
+			return c.collectWANQualityLane(ctx)
+		default:
+			return c.collectPhysicalLane(ctx)
 		}
 	})
 }
@@ -425,6 +494,50 @@ func (c *Collector) collectClientsLane(ctx context.Context) (laneResult, error) 
 		return laneResult{metrics: out}, err
 	}
 	c.collectClients(emit, devices)
+	return laneResult{metrics: out}, nil
+}
+
+// collectWANQualityLane is the WAN quality lane: rtt/jitter/drop_rate from
+// /monitoring/interfaces-traffic's one-minute history.
+//
+// A failure here logs and emits nothing — up stays owned by the system lane.
+func (c *Collector) collectWANQualityLane(ctx context.Context) (laneResult, error) {
+	var out []prometheus.Metric
+	emit := func(m prometheus.Metric) { out = append(out, m) }
+
+	raw, err := c.monitoring.GetMonitoringInterfacesTraffic(ctx)
+	if err != nil {
+		logAPIError(ctx, "v4 /monitoring/interfaces-traffic failed", err)
+		return laneResult{metrics: out}, err
+	}
+	var traffic v4InterfacesTrafficData
+	if err := json.Unmarshal(raw, &traffic); err != nil {
+		log.CtxError(ctx, "decode /monitoring/interfaces-traffic", "err", err)
+		return laneResult{metrics: out}, err
+	}
+	c.collectWANQuality(emit, traffic.WansStatHistory)
+	return laneResult{metrics: out}, nil
+}
+
+// collectPhysicalLane is the physical link lane: link/speed/duplex from
+// /monitoring/interfaces-physical's ether_info map.
+//
+// A failure here logs and emits nothing — up stays owned by the system lane.
+func (c *Collector) collectPhysicalLane(ctx context.Context) (laneResult, error) {
+	var out []prometheus.Metric
+	emit := func(m prometheus.Metric) { out = append(out, m) }
+
+	raw, err := c.monitoring.GetMonitoringInterfacesPhysical(ctx)
+	if err != nil {
+		logAPIError(ctx, "v4 /monitoring/interfaces-physical failed", err)
+		return laneResult{metrics: out}, err
+	}
+	var phys v4InterfacesPhysicalData
+	if err := json.Unmarshal(raw, &phys); err != nil {
+		log.CtxError(ctx, "decode /monitoring/interfaces-physical", "err", err)
+		return laneResult{metrics: out}, err
+	}
+	c.collectPhysical(emit, phys.EtherInfo)
 	return laneResult{metrics: out}, nil
 }
 
@@ -554,6 +667,73 @@ func (c *Collector) collectSystem(emit emitter, s *v4SystemData) {
 			emit(gauge(c.connectionsProto, float64(s.Stream.ICMP), c.r("icmp")...))
 		}
 	}
+}
+
+// collectWANQuality exports the newest sample per WAN interface.
+//
+// The endpoint answers a rolling ~61-point (one minute apart) history, but
+// Prometheus stores history itself — only the latest point per interface is
+// emitted. A sample whose rtt/jitter/drop_rate field the firmware omitted
+// (observed on real hardware) skips that metric rather than reporting a
+// fabricated 0.
+//
+// Interfaces are emitted in sorted order so the scrape surface stays
+// deterministic; map iteration order is not.
+func (c *Collector) collectWANQuality(emit emitter, history []v4WanStatPoint) {
+	latest := make(map[string]v4WanStatPoint, len(history))
+	for _, p := range history {
+		if p.Interface == "" {
+			continue
+		}
+		if cur, ok := latest[p.Interface]; !ok || p.Timestamp > cur.Timestamp {
+			latest[p.Interface] = p
+		}
+	}
+	for _, iface := range sortedKeys(latest) {
+		p := latest[iface]
+		if p.RTT != nil {
+			emit(gauge(c.wanRTT, *p.RTT, c.r(iface)...))
+		}
+		if p.Jitter != nil {
+			emit(gauge(c.wanJitter, *p.Jitter, c.r(iface)...))
+		}
+		if p.DropRate != nil {
+			emit(gauge(c.wanDropRate, *p.DropRate, c.r(iface)...))
+		}
+	}
+}
+
+// collectPhysical exports link/speed/duplex for every port the firmware
+// reports in ether_info.
+//
+// The map is keyed by kernel device name (eth0…eth3, vnet) while the value
+// carries the port name (lan1/wan1/…); both go into labels so the series
+// join with ikuai_interface_* on "interface" while "eth" still identifies
+// the physical device. Entries are emitted in sorted key order — again for a
+// deterministic scrape surface. The virtual bridge (vnet) reports its
+// interface as the literal string "Null" and is exported as-is: what the
+// router reports is what the exporter shows.
+func (c *Collector) collectPhysical(emit emitter, ether map[string]v4EtherInfo) {
+	for _, eth := range sortedKeys(ether) {
+		info := ether[eth]
+		iface := info.Interface
+		if iface == "" {
+			iface = eth
+		}
+		emit(gauge(c.ifaceLinkUp, info.Link, c.r(iface, eth)...))
+		emit(gauge(c.ifaceSpeed, info.Speed, c.r(iface, eth)...))
+		emit(gauge(c.ifaceDuplex, info.Duplex, c.r(iface, eth)...))
+	}
+}
+
+// sortedKeys returns m's keys in sorted order (map iteration is random).
+func sortedKeys[T any](m map[string]T) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func (c *Collector) collectIfaces(emit emitter, checks []v4IFaceCheck, streams []v4IFaceStream) {
