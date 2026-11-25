@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.3.0
 
 ### Changed
 
@@ -12,6 +12,16 @@
   `make check`（gofmt/vet/race）与 `GOWORK=off go build/test` 全绿。
 
 ### Added
+
+- **WAN 质量与物理链路指标**：新增两条采集路（共五路并行，scrape 耗时仍等于最慢一路）：
+  - `/monitoring/interfaces-traffic` → `ikuai_wan_rtt_ms`、`ikuai_wan_jitter_ms`、
+    `ikuai_wan_drop_rate`（按 interface 标签，取一分钟历史里每个接口的最新采样点；
+    采样点缺字段时不发指标而非发 0；**drop_rate 单位固件未文档化**，实测 0–100 按百分比理解）。
+  - `/monitoring/interfaces-physical` → `ikuai_interface_link_up`、
+    `ikuai_interface_speed_mbps`、`ikuai_interface_duplex`（按 interface+eth 标签；
+    **LAN 口也覆盖**，补上了 `ikuai_interface_up` 只反映 WAN 线路检测留下的盲区）。
+  - 两条新路失败只记日志、不发指标，`up` 仍只由 system 路决定；指标面用真机
+    4.0.317 的 payload 做 fixture（字段名照抄），并补了失败隔离与并行回归测试。
 
 - **Prometheus 告警规则**：新增 `deploy/prometheus/ikuai-alerts.yaml`，9 条规则，
   全部基于 exporter 自带的指标，不需要额外的 exporter 或 sidecar。
