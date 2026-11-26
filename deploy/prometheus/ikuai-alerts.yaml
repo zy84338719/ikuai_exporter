@@ -49,14 +49,17 @@ groups:
       # 熔断打开意味着对路由器的请求已经连续失败到阈值，
       # 此时所有指标都停留在上一次成功的那份数据上。
       - alert: IkuaiBreakerOpen
-        expr: ikuai_breaker_state == 1
+        # breaker_state 的值域是 0=closed / 1=half_open / 2=open（gobreaker 序）——
+        # 跳闸时是 2，不是 1。这里写 1 只会匹配到半开态，真跳闸反而不告警。
+        expr: ikuai_breaker_state >= 1
         for: 5m
         labels:
           severity: critical
         annotations:
           summary: "iKuai 熔断器已打开"
           description: >-
-            exporter 对该路由器的请求连续失败，熔断器已打开。
+            exporter 对该路由器的请求连续失败，熔断器已打开
+            （breaker_state=2，1 为半开态）。
             恢复后指标会自动回到实时值。
 
       # ── 路由器重启 ─────────────────────────────────────────────────
@@ -120,6 +123,45 @@ groups:
           description: >-
             exporter 进程常驻内存持续偏高。正常值在 20MB 上下，
             持续上涨说明有泄漏。
+
+      # ── 物理链路 ───────────────────────────────────────────────────
+      # ikuai_interface_link_up 是物理链路载波状态，LAN 口也覆盖；
+      # ikuai_interface_up 只反映 WAN 线路检测，两者语义不同、不可混用。
+      - alert: IkuaiInterfaceLinkDown
+        expr: ikuai_interface_link_up == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "iKuai {{ $labels.router }} 物理链路 {{ $labels.interface }} 断开"
+          description: >-
+            接口 {{ $labels.interface }}（内核设备 {{ $labels.eth }}）的物理链路
+            已连续 5 分钟没有载波。可能是网线松动、交换机端口故障或对端断电。
+            注意这不是线路检测结果——线路检测请看 ikuai_interface_up。
+
+      # ── WAN 质量 ───────────────────────────────────────────────────
+      - alert: IkuaiWanPacketLoss
+        expr: ikuai_wan_drop_rate > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "iKuai {{ $labels.router }} 的 {{ $labels.interface }} 丢包率偏高"
+          description: >-
+            WAN 接口 {{ $labels.interface }} 的丢包率连续 10 分钟高于 5%
+            （当前值 {{ $value }}）。固件未文档化该字段的单位，实测按百分比理解。
+            常见原因是线路质量差或运营商侧拥塞。
+
+      - alert: IkuaiWanLatencyHigh
+        expr: ikuai_wan_rtt_ms > 200
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "iKuai {{ $labels.router }} 的 {{ $labels.interface }} 延迟偏高"
+          description: >-
+            WAN 接口 {{ $labels.interface }} 的 RTT 连续 10 分钟高于 200ms
+            （当前值 {{ $value }}ms）。通常是线路拥塞或对端响应慢。
 
       # ── 版本信息回归 ───────────────────────────────────────────────
       # v1.2.1 修的就是「app_build_info 的 commit 恒为 unknown」。

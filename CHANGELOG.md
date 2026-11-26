@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **告警规则里熔断器的值域写错了**（真机部署测试发现）：`ikuai_breaker_state`
+  的值域是 **0=closed / 1=half_open / 2=open**（gobreaker 序），原规则写的
+  `== 1` 只会匹配到半开态——**熔断真正跳闸时（=2）反而不告警**。
+  真机上用不可达路由实测：跳闸后 `breaker_state=2`，旧规则不命中、
+  新规则 `>= 1` 命中。已改为 `>= 1`。
+
+### Added
+
+- **告警规则补三条基于新指标的规则**：`IkuaiInterfaceLinkDown`（物理链路断开，
+  LAN 口也覆盖）、`IkuaiWanPacketLoss`（丢包率 > 5%）、`IkuaiWanLatencyHigh`
+  （RTT > 200ms）。其中链路断开一条已在真机上验证真实命中。
+
+- **Grafana 看板补 6 个面板**：WAN 延迟、WAN 抖动、物理链路状态、物理链路速率，
+  以及 WAN 质量历史与链路速率历史两条曲线。复用看板原有 stat/timeseries 骨架，
+  21 个面板的全部 25 条 PromQL 表达式都对着线上真实 `/metrics` 校验过可求值。
+
 ## v1.3.0
 
 ### Changed
