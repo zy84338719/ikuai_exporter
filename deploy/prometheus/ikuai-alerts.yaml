@@ -128,15 +128,24 @@ groups:
       # ikuai_interface_link_up 是物理链路载波状态，LAN 口也覆盖；
       # ikuai_interface_up 只反映 WAN 线路检测，两者语义不同、不可混用。
       - alert: IkuaiInterfaceLinkDown
-        expr: ikuai_interface_link_up == 0
+        # 物理链路指标是**按内核设备口**导出的（label eth），而 iKuai 的一个逻辑
+        # 接口可以绑多个物理口（/interfaces/lan-config 的 bandeth）：
+        # 实测一台路由器的 lan1 同时绑 eth0,eth3,eth4，eth0 是没插线的 RJ45
+        # 成员口、eth3/eth4 是两根 10G 光口——eth0 不通时 lan1 照常承载全部流量。
+        #
+        # 所以按单口判 ==0 会对「聚合口里一个空闲成员口」持续误报。
+        # 这里按逻辑接口聚合：max by (interface) —— 只要还有一个成员口通，
+        # 这个逻辑接口就是通的（与 Linux bond 的 MII 语义一致）。
+        # 全成员口都断才是真故障。
+        expr: max by (router, interface) (ikuai_interface_link_up) == 0
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "iKuai {{ $labels.router }} 物理链路 {{ $labels.interface }} 断开"
+          summary: "iKuai {{ $labels.router }} 接口 {{ $labels.interface }} 全部物理链路断开"
           description: >-
-            接口 {{ $labels.interface }}（内核设备 {{ $labels.eth }}）的物理链路
-            已连续 5 分钟没有载波。可能是网线松动、交换机端口故障或对端断电。
+            接口 {{ $labels.interface }} 的**所有**成员物理口都没有载波，
+            已连续 5 分钟。可能是网线松动、交换机端口故障或对端断电。
             注意这不是线路检测结果——线路检测请看 ikuai_interface_up。
 
       # ── WAN 质量 ───────────────────────────────────────────────────

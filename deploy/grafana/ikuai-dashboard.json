@@ -1912,9 +1912,9 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "ikuai_interface_link_up",
+          "expr": "max by (router, interface) (ikuai_interface_link_up)",
           "instant": true,
-          "legendFormat": "{{interface}}/{{eth}}",
+          "legendFormat": "{{router}}/{{interface}}",
           "range": false,
           "refId": "A"
         }

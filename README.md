@@ -94,8 +94,8 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 | `ikuai_interface_upload_speed_bytes{interface,ip_addr,comment}` | Gauge | 接口实时上传速率（bytes/s） |
 | `ikuai_interface_download_speed_bytes{interface,ip_addr,comment}` | Gauge | 接口实时下载速率（bytes/s） |
 | `ikuai_interface_connections{interface,ip_addr,comment}` | Gauge | 接口活跃连接数 |
-| `ikuai_interface_link_up{interface,eth}` | Gauge | **物理链路状态**（1=载波在）。来自 `/monitoring/interfaces-physical`，LAN 口也覆盖——与 `ikuai_interface_up`（线路检测）语义不同。`eth` 为内核设备名（eth0…vnet），vnet 的 `interface` 标签原样透传固件给的 `"Null"` |
-| `ikuai_interface_speed_mbps{interface,eth}` | Gauge | 物理链路协商速率（Mbit/s；链路 down 时为 0） |
+| `ikuai_interface_link_up{interface,eth}` | Gauge | **物理链路状态**（1=载波在），**按内核设备口导出**。来自 `/monitoring/interfaces-physical`，LAN 口也覆盖——与 `ikuai_interface_up`（线路检测）语义不同。`eth` 为内核设备名（eth0…vnet），vnet 的 `interface` 标签原样透传固件给的 `"Null"`。⚠️ **一个逻辑接口可绑多个物理口**（固件的 `bandeth`），实测 `lan1` 同时绑 `eth0,eth3,eth4`——未插线的成员口会是 0，但该接口照常承载流量。**判断接口是否可用要用 `max by (router, interface)`**（任一成员口通即通，与 Linux bond 一致），不要用 `min` |
+| `ikuai_interface_speed_mbps{interface,eth}` | Gauge | 物理链路协商速率（Mbit/s；链路 down 时为 0）。同样按物理口导出，聚合口请用 `max by (router, interface)` |
 | `ikuai_interface_duplex{interface,eth}` | Gauge | 双工模式（1=全双工，固件原样导出） |
 | `ikuai_wan_rtt_ms{interface}` | Gauge | WAN 最新 RTT（毫秒）。来自 `/monitoring/interfaces-traffic` 的一分钟历史，只取每个接口**最新一个采样点**（Prometheus 自己存历史） |
 | `ikuai_wan_jitter_ms{interface}` | Gauge | WAN 最新抖动（毫秒），同上 |

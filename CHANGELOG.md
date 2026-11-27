@@ -4,6 +4,16 @@
 
 ### Fixed
 
+- **物理链路告警对聚合口误报**：`ikuai_interface_link_up` 是**按内核设备口**
+  导出的（label `eth`），而 iKuai 的一个逻辑接口可以绑多个物理口
+  （固件 `/interfaces/lan-config` 的 `bandeth`）——真机上 `.71` 的 `lan1`
+  同时绑了 `eth0,eth3,eth4`：`eth0` 是没插线的 RJ45 成员口（link=0），
+  `eth3/eth4` 是两根 10G 光口，lan1 照常承载全部 16 个在线设备。
+  原规则按单口判 `== 0` 会对这种「聚合口里的空闲成员口」持续误报。
+  改为 `max by (router, interface) (ikuai_interface_link_up) == 0`——
+  **任一成员口通则接口通**（与 Linux bond 的 MII 语义一致），全成员口断才告警。
+  Grafana 的「物理链路」面板同步改成同一聚合口径。
+
 - **告警规则里熔断器的值域写错了**（真机部署测试发现）：`ikuai_breaker_state`
   的值域是 **0=closed / 1=half_open / 2=open**（gobreaker 序），原规则写的
   `== 1` 只会匹配到半开态——**熔断真正跳闸时（=2）反而不告警**。
