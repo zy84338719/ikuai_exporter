@@ -128,16 +128,16 @@ groups:
       # ikuai_interface_link_up 是物理链路载波状态，LAN 口也覆盖；
       # ikuai_interface_up 只反映 WAN 线路检测，两者语义不同、不可混用。
       - alert: IkuaiInterfaceLinkDown
-        # 物理链路指标是**按内核设备口**导出的（label eth），而 iKuai 的一个逻辑
-        # 接口可以绑多个物理口（/interfaces/lan-config 的 bandeth）：
-        # 实测一台路由器的 lan1 同时绑 eth0,eth3,eth4，eth0 是没插线的 RJ45
-        # 成员口、eth3/eth4 是两根 10G 光口——eth0 不通时 lan1 照常承载全部流量。
+        # ikuai_interface_link_state 是 exporter 直接算好的**接口级**链路状态：
+        # 只要接口还有任一成员物理口有载波就是 1（bond MII 语义）。
         #
-        # 所以按单口判 ==0 会对「聚合口里一个空闲成员口」持续误报。
-        # 这里按逻辑接口聚合：max by (interface) —— 只要还有一个成员口通，
-        # 这个逻辑接口就是通的（与 Linux bond 的 MII 语义一致）。
-        # 全成员口都断才是真故障。
-        expr: max by (router, interface) (ikuai_interface_link_up) == 0
+        # 为什么需要它——物理链路原始指标 ikuai_interface_link_up 是**按内核设备口**
+        # 导出的（label eth），而 iKuai 的一个逻辑接口可以绑多个物理口
+        # （/interfaces/lan-config 的 bandeth）：实测一台路由器的 lan1 同时绑
+        # eth0,eth3,eth4，eth0 是没插线的 RJ45 成员口、eth3/eth4 是两根 10G
+        # 光口——eth0 不通时 lan1 照常承载全部 16 台在线设备。
+        # 按单口判 ==0 会把这种「聚合口里的空闲成员口」误报成断链。
+        expr: ikuai_interface_link_state == 0
         for: 5m
         labels:
           severity: warning
@@ -147,6 +147,22 @@ groups:
             接口 {{ $labels.interface }} 的**所有**成员物理口都没有载波，
             已连续 5 分钟。可能是网线松动、交换机端口故障或对端断电。
             注意这不是线路检测结果——线路检测请看 ikuai_interface_up。
+
+      # ── 链路冗余度 ─────────────────────────────────────────────────
+      # ikuai_interface_ports / _ports_up 给出接口绑了几个物理口、其中几个通。
+      # 聚合接口（一个逻辑口绑多个物理口）掉到只剩一个成员口时，业务还没断，
+      # 但已经没有冗余了——这条专门盯这个窗口。
+      - alert: IkuaiInterfaceRedundancyLost
+        expr: ikuai_interface_ports > 1 and ikuai_interface_ports_up == 1
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "iKuai {{ $labels.router }} 接口 {{ $labels.interface }} 失去链路冗余"
+          description: >-
+            接口 {{ $labels.interface }} 绑了多个物理口，但当前只有一个成员口
+            有载波，已持续 15 分钟。业务尚未中断，但该接口已无冗余——
+            再掉一个成员口就会断链。请检查成员口的线缆与对端设备。
 
       # ── WAN 质量 ───────────────────────────────────────────────────
       - alert: IkuaiWanPacketLoss

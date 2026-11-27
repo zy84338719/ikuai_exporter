@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Added
+
+- **接口级链路指标**（v1.3.0 遗留问题的正解）：新增
+  `ikuai_interface_link_state{interface}`、`ikuai_interface_ports{interface}`、
+  `ikuai_interface_ports_up{interface}`。
+  v1.3.0 的物理链路指标是**按内核设备口**（label `eth`）导出的，而一个逻辑
+  接口可绑多个物理口（实测 `.71` 的 `lan1` 绑 `eth0,eth3,eth4`，eth0 是
+  没插线的 RJ45 成员口）——于是「这个接口到底通不通」需要用户自己在
+  PromQL 里写 `max by (interface)` 才知道，而写错（用 `min`、或按单口判）
+  就会误报。
+  ⇒ 现在 exporter 直接给出答案：**link_state = 该接口至少有一个成员口有载波**
+  （bond MII 语义），**ports / ports_up** 给出成员口总数与当前通的数量，
+  冗余度一眼可见。不用额外请求——`ether_info` 里每个口已带 interface 字段，
+  在 collector 内聚合即可。
+  真机验证：`.71` 的 lan1 = 3 口 2 通、link_state=1（正确判为健康）；
+  `.31` 的 lan2 = 2 口 2 通。
+
+- **链路冗余度告警**：`IkuaiInterfaceRedundancyLost`——聚合接口只剩一个成员口
+  有载波时报警（业务未断但已无冗余），单口接口不触发。
+
 ### Fixed
 
 - **物理链路告警对聚合口误报**：`ikuai_interface_link_up` 是**按内核设备口**

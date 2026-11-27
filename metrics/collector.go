@@ -260,6 +260,14 @@ type Collector struct {
 	ifaceSpeed  *prometheus.Desc
 	ifaceDuplex *prometheus.Desc
 
+	// Interface-level (aggregated) view of the physical links. One logical
+	// interface can bind several kernel ports (the firmware's bandeth), so a
+	// per-port series needs PromQL aggregation to answer "is this interface
+	// usable". These carry the answer directly.
+	ifaceLinkState *prometheus.Desc
+	ifacePorts     *prometheus.Desc
+	ifacePortsUp   *prometheus.Desc
+
 	wanRTT      *prometheus.Desc
 	wanJitter   *prometheus.Desc
 	wanDropRate *prometheus.Desc
@@ -323,6 +331,17 @@ func NewCollector(ns, router string, client *ikuaiapi.Client) *Collector {
 		ifaceSpeed:  lbl("interface_speed_mbps", "Negotiated physical link speed in Mbit/s", "interface", "eth"),
 		ifaceDuplex: lbl("interface_duplex", "Physical duplex mode as reported by the router (1 = full duplex)", "interface", "eth"),
 
+		// Interface-level view of the same physical data, aggregated over the
+		// kernel ports bound to one logical interface.
+		//
+		// link_state is 1 when AT LEAST ONE member port has carrier — the same
+		// semantics as a Linux bond's MII status, and the only reading that
+		// avoids false alarms on an aggregate interface whose spare member port
+		// is left unplugged. ports/ports_up expose the redundancy behind it.
+		ifaceLinkState: lbl("interface_link_state", "1 if the logical interface has at least one physical port with carrier; aggregate over all ports bound to the interface (bond MII semantics)", "interface"),
+		ifacePorts:     lbl("interface_ports", "Number of physical ports bound to the logical interface", "interface"),
+		ifacePortsUp:   lbl("interface_ports_up", "Number of the interface's physical ports that currently have carrier", "interface"),
+
 		// WAN quality, from /monitoring/interfaces-traffic's one-minute history.
 		wanRTT:      lbl("wan_rtt_ms", "Latest WAN round-trip time in milliseconds", "interface"),
 		wanJitter:   lbl("wan_jitter_ms", "Latest WAN jitter in milliseconds", "interface"),
@@ -360,6 +379,9 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.ifaceLinkUp
 	ch <- c.ifaceSpeed
 	ch <- c.ifaceDuplex
+	ch <- c.ifaceLinkState
+	ch <- c.ifacePorts
+	ch <- c.ifacePortsUp
 	ch <- c.wanRTT
 	ch <- c.wanJitter
 	ch <- c.wanDropRate
@@ -714,6 +736,9 @@ func (c *Collector) collectWANQuality(emit emitter, history []v4WanStatPoint) {
 // interface as the literal string "Null" and is exported as-is: what the
 // router reports is what the exporter shows.
 func (c *Collector) collectPhysical(emit emitter, ether map[string]v4EtherInfo) {
+	// Group the kernel ports by the logical interface they are bound to, so
+	// the interface-level view can be emitted alongside the per-port one.
+	ports := map[string][]v4EtherInfo{}
 	for _, eth := range sortedKeys(ether) {
 		info := ether[eth]
 		iface := info.Interface
@@ -723,6 +748,28 @@ func (c *Collector) collectPhysical(emit emitter, ether map[string]v4EtherInfo) 
 		emit(gauge(c.ifaceLinkUp, info.Link, c.r(iface, eth)...))
 		emit(gauge(c.ifaceSpeed, info.Speed, c.r(iface, eth)...))
 		emit(gauge(c.ifaceDuplex, info.Duplex, c.r(iface, eth)...))
+		ports[iface] = append(ports[iface], info)
+	}
+
+	// Interface-level view: a logical interface is usable when at least one of
+	// its ports has carrier. An aggregate interface routinely keeps a spare
+	// member port unplugged — reading that port's link=0 as "the interface is
+	// down" is the mistake this metric exists to prevent.
+	for _, iface := range sortedKeys(ports) {
+		bound := ports[iface]
+		up := 0
+		for _, p := range bound {
+			if p.Link != 0 {
+				up++
+			}
+		}
+		state := 0.0
+		if up > 0 {
+			state = 1
+		}
+		emit(gauge(c.ifaceLinkState, state, c.r(iface)...))
+		emit(gauge(c.ifacePorts, float64(len(bound)), c.r(iface)...))
+		emit(gauge(c.ifacePortsUp, float64(up), c.r(iface)...))
 	}
 }
 
