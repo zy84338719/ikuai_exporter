@@ -103,6 +103,9 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 | `ikuai_wan_rtt_ms{interface}` | Gauge | WAN 最新 RTT（毫秒）。来自 `/monitoring/interfaces-traffic` 的一分钟历史，只取每个接口**最新一个采样点**（Prometheus 自己存历史） |
 | `ikuai_wan_jitter_ms{interface}` | Gauge | WAN 最新抖动（毫秒），同上 |
 | `ikuai_wan_drop_rate{interface}` | Gauge | WAN 最新丢包率。**固件未文档化单位**，实测取值 0–100 按百分比理解；采样点缺该字段时**不发指标**（而非发 0） |
+| `ikuai_collect_success{lane}` | Gauge | **采集路自监控**：1=该采集路本次成功，0=失败。lane 取值 `system`/`interfaces`/`clients`/`wan_quality`/`physical`。某条路失败时它负责的业务指标会**整体消失**——没有这个指标，「指标不见了」与「路由器真没数据」在监控里长得一模一样 |
+| `ikuai_collect_duration_seconds{lane}` | Gauge | 该采集路本次耗时（秒）。五条路并行，所以各自的耗时都接近整个 scrape 的耗时 |
+| `ikuai_collect_total{lane}` | Counter | 该采集路自进程启动以来的尝试次数 |
 | `ikuai_devices_online_total` | Gauge | 在线 LAN 设备总数 |
 | `ikuai_device_info{mac,hostname,ip_addr,interface,comment}` | Gauge | 设备信息（值恒为 1） |
 | `ikuai_device_upload_bytes_total{mac,ip_addr}` | Counter | 设备累计上传字节数 |

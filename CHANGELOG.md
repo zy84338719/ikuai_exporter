@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **采集路自监控指标**（补上一个真实盲区）：新增
+  `ikuai_collect_success{lane}`、`ikuai_collect_duration_seconds{lane}`、
+  `ikuai_collect_total{lane}`。lane 取值 `system`/`interfaces`/`clients`/
+  `wan_quality`/`physical`。
+  ⇒ **为什么需要**：v1.3.0 起每条采集路失败时只记日志、不发业务指标
+  （失败隔离是刻意的设计），但这也意味着**指标面完全看不出哪条路死了**——
+  「指标不见了」与「路由器真没数据」在 Prometheus 里长得一模一样。
+  真机复现：用 mock 让 `/monitoring/interfaces-physical` 返回 404
+  （模拟固件升级后端点下线），指标面上 `up` 仍是 1、其余四条路正常，
+  物理链路的指标**全部消失**且没有任何指标说明原因；加了 lane 自监控后，
+  `ikuai_collect_success{lane="physical"}=0` 一眼可见。
+  ⇒ 配套两条告警：`IkuaiCollectLaneFailed`（某路连续 5 分钟失败）、
+  `IkuaiCollectLaneSlow`（某路耗时持续超 10s）。
+
 ## v1.3.1
 
 ### Added

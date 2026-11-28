@@ -268,6 +268,20 @@ type Collector struct {
 	ifacePorts     *prometheus.Desc
 	ifacePortsUp   *prometheus.Desc
 
+	// Lane-level self-monitoring. A lane that fails emits no business
+	// metrics, so without these the scrape surface simply loses series and
+	// nothing says why — "the metrics disappeared" is indistinguishable from
+	// "the router stopped reporting them".
+	laneSuccess  *prometheus.Desc
+	laneDuration *prometheus.Desc
+	laneTotal    *prometheus.Desc
+
+	// laneCounts counts attempts per lane since process start. It is a plain
+	// counter kept here rather than a prometheus.CounterVec so the whole lane
+	// surface travels through this collector's Collect — no second registry
+	// registration, no chance of the two drifting apart.
+	laneCounts map[string]uint64
+
 	wanRTT      *prometheus.Desc
 	wanJitter   *prometheus.Desc
 	wanDropRate *prometheus.Desc
@@ -342,6 +356,12 @@ func NewCollector(ns, router string, client *ikuaiapi.Client) *Collector {
 		ifacePorts:     lbl("interface_ports", "Number of physical ports bound to the logical interface", "interface"),
 		ifacePortsUp:   lbl("interface_ports_up", "Number of the interface's physical ports that currently have carrier", "interface"),
 
+		// Lane self-monitoring. "lane" names the collection lane:
+		// system / interfaces / clients / wan_quality / physical.
+		laneSuccess:  lbl("collect_success", "1 if the collection lane completed successfully in the last scrape, 0 otherwise", "lane"),
+		laneDuration: lbl("collect_duration_seconds", "Duration of the collection lane in the last scrape", "lane"),
+		laneTotal:    lbl("collect_total", "Total number of collection lane attempts since the exporter started", "lane"),
+
 		// WAN quality, from /monitoring/interfaces-traffic's one-minute history.
 		wanRTT:      lbl("wan_rtt_ms", "Latest WAN round-trip time in milliseconds", "interface"),
 		wanJitter:   lbl("wan_jitter_ms", "Latest WAN jitter in milliseconds", "interface"),
@@ -354,6 +374,8 @@ func NewCollector(ns, router string, client *ikuaiapi.Client) *Collector {
 		devUpSpeed:   lbl("device_upload_speed_bytes", "Current upload speed in bytes/s for device", "mac", "ip_addr"),
 		devDlSpeed:   lbl("device_download_speed_bytes", "Current download speed in bytes/s for device", "mac", "ip_addr"),
 		devConns:     lbl("device_connections", "Active connections for device", "mac", "ip_addr"),
+
+		laneCounts: map[string]uint64{},
 	}
 }
 
@@ -382,6 +404,9 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.ifaceLinkState
 	ch <- c.ifacePorts
 	ch <- c.ifacePortsUp
+	ch <- c.laneSuccess
+	ch <- c.laneDuration
+	ch <- c.laneTotal
 	ch <- c.wanRTT
 	ch <- c.wanJitter
 	ch <- c.wanDropRate
@@ -408,7 +433,16 @@ type emitter func(prometheus.Metric)
 // laneResult 一条采集支路的产出。
 type laneResult struct {
 	metrics []prometheus.Metric
+	// duration 是这条 lane 本次采集耗时；success 表示本次是否成功。
+	duration time.Duration
+	success  bool
 }
+
+// laneNames 是采集路的名字，顺序与 collectLanes 的下标一一对应。
+//
+// 它们出现在 ikuai_collect_* 的 lane 标签上，是使用者唯一需要认识的
+// 字符串——写清楚比用下标（"lane 3"）有意义得多。
+var laneNames = [5]string{"system", "interfaces", "clients", "wan_quality", "physical"}
 
 // Collect gathers one scrape.
 //
@@ -421,7 +455,9 @@ type laneResult struct {
 // physical links), so the scrape surface stays deterministic.
 //
 // up keeps its meaning: it is decided by the system lane alone. The other
-// four lanes log their failures and emit nothing, exactly as before.
+// four lanes log their failures and emit nothing, exactly as before — but
+// every lane also reports its own success/failure and duration, so a failed
+// lane is visible in the metric surface instead of just disappearing.
 func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -429,11 +465,34 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()
 
-	for _, slot := range c.collectLanes(ctx) {
+	slots := c.collectLanes(ctx)
+	for i, slot := range slots {
 		for _, m := range slot.Val.metrics {
 			ch <- m
 		}
+		c.emitLaneMetrics(ch, i, slot)
 	}
+}
+
+// emitLaneMetrics publishes the self-monitoring view of one lane.
+//
+// A lane that fails emits no business metrics, so its series simply vanish
+// from the scrape surface — which is indistinguishable from "the router
+// stopped reporting them". These three metrics make the difference visible:
+// collect_success is 0 for the failed lane while the others stay 1.
+func (c *Collector) emitLaneMetrics(ch chan<- prometheus.Metric, i int, slot syncx.Slot[laneResult]) {
+	if i < 0 || i >= len(laneNames) {
+		return
+	}
+	name := laneNames[i]
+	success := 0.0
+	if slot.Err == nil && slot.Val.success {
+		success = 1
+	}
+	ch <- gauge(c.laneSuccess, success, c.r(name)...)
+	ch <- gauge(c.laneDuration, slot.Val.duration.Seconds(), c.r(name)...)
+	c.laneCounts[name]++
+	ch <- counter(c.laneTotal, float64(c.laneCounts[name]), c.r(name)...)
 }
 
 // collectLanes fans the five collection lanes out concurrently.
@@ -443,18 +502,26 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 // order stays system → interfaces → clients → wan quality → physical links.
 func (c *Collector) collectLanes(ctx context.Context) []syncx.Slot[laneResult] {
 	return syncx.FanInLimitCtx(ctx, 5, 5, func(ctx context.Context, i int) (laneResult, error) {
+		start := time.Now()
+		var (
+			res laneResult
+			err error
+		)
 		switch i {
 		case 0:
-			return c.collectSystemLane(ctx)
+			res, err = c.collectSystemLane(ctx)
 		case 1:
-			return c.collectInterfacesLane(ctx)
+			res, err = c.collectInterfacesLane(ctx)
 		case 2:
-			return c.collectClientsLane(ctx)
+			res, err = c.collectClientsLane(ctx)
 		case 3:
-			return c.collectWANQualityLane(ctx)
+			res, err = c.collectWANQualityLane(ctx)
 		default:
-			return c.collectPhysicalLane(ctx)
+			res, err = c.collectPhysicalLane(ctx)
 		}
+		res.duration = time.Since(start)
+		res.success = err == nil
+		return res, err
 	})
 }
 

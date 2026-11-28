@@ -124,6 +124,36 @@ groups:
             exporter 进程常驻内存持续偏高。正常值在 20MB 上下，
             持续上涨说明有泄漏。
 
+      # ── 采集路健康 ─────────────────────────────────────────────────
+      # ikuai_collect_success{lane=...} 是 exporter 自监控：某条采集路失败时
+      # 它变 0，而该路负责的业务指标**直接消失**——没有这条规则，
+      # 「指标不见了」和「路由器真没数据」在 Prometheus 里长得一模一样。
+      # lane 取值：system / interfaces / clients / wan_quality / physical。
+      - alert: IkuaiCollectLaneFailed
+        expr: ikuai_collect_success == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "iKuai {{ $labels.router }} 采集路 {{ $labels.lane }} 持续失败"
+          description: >-
+            采集路 {{ $labels.lane }} 已连续 5 分钟失败（ikuai_collect_success=0）。
+            该路负责的指标会整体缺失，看板上表现为「面板空了」而不是报错。
+            常见原因：固件升级后端点改名/下线、令牌对该端点无权限、
+            路由器负载过高导致超时。先看 exporter 日志里对应端点的错误。
+
+      - alert: IkuaiCollectLaneSlow
+        expr: ikuai_collect_duration_seconds > 10
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: "iKuai {{ $labels.router }} 采集路 {{ $labels.lane }} 变慢"
+          description: >-
+            采集路 {{ $labels.lane }} 单次耗时已持续 10 分钟超过 10 秒
+            （当前 {{ $value }}s）。指标仍在更新，但抓取可能被 Prometheus
+            判为超时。路由器负载高或网络抖动时会出现。
+
       # ── 物理链路 ───────────────────────────────────────────────────
       # ikuai_interface_link_up 是物理链路载波状态，LAN 口也覆盖；
       # ikuai_interface_up 只反映 WAN 线路检测，两者语义不同、不可混用。
