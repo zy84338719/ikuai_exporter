@@ -106,6 +106,7 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 | `ikuai_collect_success{lane}` | Gauge | **采集路自监控**：1=该采集路本次成功，0=失败。lane 取值 `system`/`interfaces`/`clients`/`wan_quality`/`physical`。某条路失败时它负责的业务指标会**整体消失**——没有这个指标，「指标不见了」与「路由器真没数据」在监控里长得一模一样 |
 | `ikuai_collect_duration_seconds{lane}` | Gauge | 该采集路本次耗时（秒）。五条路并行，所以各自的耗时都接近整个 scrape 的耗时 |
 | `ikuai_collect_total{lane}` | Counter | 该采集路自进程启动以来的尝试次数 |
+| `ikuai_wan_sample_age_seconds{interface}` | Gauge | **数据新鲜度**：路由器最新那条 WAN 质量采样距今多少秒。路由器约每分钟刷新一次这段历史，健康值 0–60 秒。⚠️ 没有它，固件停止刷新这段历史时 exporter 会**无限期重复上报同一个旧采样点**——rtt/丢包率看起来完全正常，而按值判断的告警永远不会响 |
 | `ikuai_devices_online_total` | Gauge | 在线 LAN 设备总数 |
 | `ikuai_device_info{mac,hostname,ip_addr,interface,comment}` | Gauge | 设备信息（值恒为 1） |
 | `ikuai_device_upload_bytes_total{mac,ip_addr}` | Counter | 设备累计上传字节数 |

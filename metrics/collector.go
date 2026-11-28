@@ -284,6 +284,7 @@ type Collector struct {
 
 	wanRTT      *prometheus.Desc
 	wanJitter   *prometheus.Desc
+	wanAge      *prometheus.Desc
 	wanDropRate *prometheus.Desc
 
 	devicesTotal *prometheus.Desc
@@ -364,6 +365,7 @@ func NewCollector(ns, router string, client *ikuaiapi.Client) *Collector {
 
 		// WAN quality, from /monitoring/interfaces-traffic's one-minute history.
 		wanRTT:      lbl("wan_rtt_ms", "Latest WAN round-trip time in milliseconds", "interface"),
+		wanAge:      lbl("wan_sample_age_seconds", "Age in seconds of the newest WAN quality sample the router reported (0 when the router timestamp is missing or unparsable); the router refreshes this history about once a minute", "interface"),
 		wanJitter:   lbl("wan_jitter_ms", "Latest WAN jitter in milliseconds", "interface"),
 		wanDropRate: lbl("wan_drop_rate", "Latest WAN packet drop rate as reported by the router (observed 0–100; unit undocumented by the firmware, presumed percent)", "interface"),
 
@@ -410,6 +412,7 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.wanRTT
 	ch <- c.wanJitter
 	ch <- c.wanDropRate
+	ch <- c.wanAge
 	ch <- c.devicesTotal
 	ch <- c.devInfo
 	ch <- c.devUpTotal
@@ -769,6 +772,7 @@ func (c *Collector) collectSystem(emit emitter, s *v4SystemData) {
 // Interfaces are emitted in sorted order so the scrape surface stays
 // deterministic; map iteration order is not.
 func (c *Collector) collectWANQuality(emit emitter, history []v4WanStatPoint) {
+	now := time.Now().Unix()
 	latest := make(map[string]v4WanStatPoint, len(history))
 	for _, p := range history {
 		if p.Interface == "" {
@@ -789,7 +793,45 @@ func (c *Collector) collectWANQuality(emit emitter, history []v4WanStatPoint) {
 		if p.DropRate != nil {
 			emit(gauge(c.wanDropRate, *p.DropRate, c.r(iface)...))
 		}
+		// Freshness of the sample behind those values. Without it a router
+		// that stopped refreshing this history would keep reporting the same
+		// old point forever — the values look perfectly healthy while the
+		// numbers are minutes old, and value-based alerts (packet loss,
+		// latency) never fire because the stale values are the good ones.
+		//
+		// The router refreshes about once a minute, so a healthy age sits
+		// between 0 and ~60s. A router timestamp that is missing or
+		// implausible yields 0 ("unknown") rather than a fabricated age.
+		emit(gauge(c.wanAge, sampleAge(p.Timestamp, now), c.r(iface)...))
 	}
+}
+
+// sampleAge is how many seconds ago the router took the sample.
+//
+// now is passed in rather than read from the clock so the caller can take a
+// single reading for the whole scrape.
+//
+// Timestamps in the low range (0, or anything before the Unix epoch) carry no
+// usable age and yield 0 — "unknown" beats a fabricated number, because 0
+// reads as "brand new" and would hide exactly the staleness this metric
+// exists to expose. Millisecond timestamps are converted: some firmware
+// builds use them, and without the conversion the age would come out
+// billions of seconds.
+func sampleAge(ts int64, now int64) float64 {
+	if ts <= 0 {
+		return 0
+	}
+	sec := ts
+	if ts > 1e12 { // milliseconds
+		sec = ts / 1000
+	}
+	age := now - sec
+	if age < 0 {
+		// The router clock is ahead of ours. A negative age is meaningless;
+		// report 0 rather than a number that would trip every threshold.
+		return 0
+	}
+	return float64(age)
 }
 
 // collectPhysical exports link/speed/duplex for every port the firmware

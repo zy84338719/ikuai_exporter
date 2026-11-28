@@ -154,6 +154,26 @@ groups:
             （当前 {{ $value }}s）。指标仍在更新，但抓取可能被 Prometheus
             判为超时。路由器负载高或网络抖动时会出现。
 
+      # ── WAN 数据新鲜度 ─────────────────────────────────────────────
+      # ikuai_wan_sample_age_seconds 是路由器「上一次刷新这条 WAN 质量采样」距今多久。
+      # 路由器大约每分钟刷新一次这段历史，所以健康值在 0–60 秒之间。
+      #
+      # 为什么需要它：wan_rtt/jitter/drop_rate 取的是「最新采样点」的值。
+      # 一旦固件停止刷新这段历史（升级后端点不再更新、WAN 口被移除），
+      # exporter 会**无限期重复上报同一个旧采样点**——数值看起来完全正常，
+      # 而丢包率/延迟这两条按值判断的告警都不会响，因为陈旧的值恰好是好的。
+      - alert: IkuaiWANDataStale
+        expr: ikuai_wan_sample_age_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "iKuai {{ $labels.router }} 的 {{ $labels.interface }} WAN 质量数据已陈旧"
+          description: >-
+            接口 {{ $labels.interface }} 的 WAN 质量采样已经 
+            {{ $value }} 秒没有更新（路由器通常每分钟刷新一次）。
+            上报的 rtt/jitter/drop_rate 仍是旧值，看似正常但已不代表当前链路。
+            常见原因：固件升级后该端点不再刷新、WAN 口被移除或改名。
       # ── 物理链路 ───────────────────────────────────────────────────
       # ikuai_interface_link_up 是物理链路载波状态，LAN 口也覆盖；
       # ikuai_interface_up 只反映 WAN 线路检测，两者语义不同、不可混用。
