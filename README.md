@@ -129,8 +129,12 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 - **一条坏序列不会掀掉整个抓取面**：Prometheus registry 遇到重复的 label set 会报
   gather 错误，默认处理方式是把**整个** `/metrics` 变成 500——于是一台路由器把同一台
   设备报了两遍，就能让 exporter 的所有指标一起消失、Prometheus 还会认为 exporter 挂了。
-  现在 exporter 先去重（设备按 MAC、接口按 label 元组），并且抓取面在 gather 出错时
-  继续输出已经取到的指标（错误进日志，不进响应体）。
+  现在 exporter 先去重（设备按设备指标真正用的标签对 `(mac, ip_addr)`、接口按 label
+  元组），并且抓取面在 gather 出错时继续输出已经取到的指标（错误进日志，不进响应体）。
+  ⇒ 设备按 `(mac, ip_addr)` 而不是按 MAC：路由器把**同一个 MAC 按两个地址各列一行**
+    （一个客户端两条租约）时，那是两条不同的序列，都要保留——按 MAC 折叠会少算设备、
+    还会丢掉其中一行的流量指标；只有 `(mac, ip_addr)` 完全相同（同一序列被列了两遍）
+    才折叠。
 - **分页不会打满路由器**：路由器忽略 `page` 参数、每次都回整个集合时，遍历会在
   「这一页没有任何新设备」处停下，而不是一路翻到 100 页的上限（每次 scrape 100 次请求）。
 
