@@ -1,5 +1,44 @@
 # Changelog
 
+## v1.5.2
+
+### Fixed
+
+- **分页在「路由器重复回同一页」时打满 100 次请求**（v1.5.1 引入的回归）：v1.5.1 的
+  「无进展即停」判定要求这一页是**满页**，而路由器把每页条数压到比请求值更少时
+  （每页 20 条）、又忽略 `page` 参数，它永远不满足「满页」——于是遍历一路翻到
+  100 页上限，每次 scrape 100 次请求（改前只要 1 次）。
+  ⇒ 无进展判定改看「这一页的设备集合是否与上一页相同」，与页长无关；路由器不认
+    `page` 时，第 2 页就能收手。
+  ⇒ 回归测试：mock 每页回同样 20 条 + 总行数 45 ⇒ 2 次请求、采集到 20 台。
+
+- **namespace 里的非法字符被静默改写**：Prometheus 指标名只允许
+  `[a-zA-Z_:][a-zA-Z0-9_:]*`，而 client_golang 默认的 UTF-8 校验 + 下划线转义
+  会把非法字符**换成一个下划线**——`-namespace ikuai-exporter` 实际暴露的是
+  `ikuai_exporter_up`：与配置对不上，也与仓库自带的告警规则（`ikuai_up` 等）
+  对不上，那些规则因此**永远不会响**。
+  ⇒ namespace 纳入配置校验：只能是字母 / 数字 / 下划线，且不能以数字开头；
+    非法值在启动时给出明确错误（退出码 2）。
+
+- **地址里的 scheme 大小写**：scheme 按 RFC 3986 是大小写不敏感的，而此前按字面
+  比较——粘进来的 `HTTPS://host` 被拼成 `https://HTTPS://host`，一个连不上的地址。
+  ⇒ 现在大小写不敏感，并统一规范成小写。
+
+### Changed
+
+- **README 的告警表与规则文件对不上**：表里只列了 9 条（实际 16 条），而且
+  `IkuaiBreakerOpen` 写的是 `ikuai_breaker_state == 1` —— 那是 v1.3.1 之前的旧
+  写法：值域是 0=closed / 1=half_open / 2=open，跳闸时是 2，`== 1` 只会匹配到半开态，
+  **熔断真跳闸时反而不告警**。照 README 抄的用户装上的就是这条旧规则。
+  ⇒ 告警表按 `deploy/prometheus/ikuai-alerts.yaml` 逐条对齐（16 条，表达式与持续时间
+    与文件一致），并标注了 `breaker_state` 的值域。
+
+- **ServiceMonitor 少了 `release` 标签**：Prometheus Operator 的 Prometheus CR
+  默认按 `release` 标签挑选 ServiceMonitor，少了这个标签配置不会被选中——
+  exporter 正常跑着，Prometheus 却不知道要抓它（抓取面上一条 `ikuai_*` 都没有，
+  看起来像 exporter 没起来）。
+  ⇒ ServiceMonitor 补上 `release: kube-prometheus-stack`，并新增一份 ScrapeConfig CRD
+    样例（同样带该标签）——两条接入路径二选一。
 ## v1.5.1
 
 ### Fixed
