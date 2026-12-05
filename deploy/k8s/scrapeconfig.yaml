@@ -1,0 +1,32 @@
+# ScrapeConfig CRD —— kube-prometheus-stack 的另一种接入方式。
+#
+# 与 ServiceMonitor 的区别：ScrapeConfig 直接写抓取目标，不依赖 Service /
+# Endpoints。选它的常见理由是集群里没有 Service，或者不想给 exporter 单独
+# 建 Service。
+#
+# ⚠️ release 标签同样不能少：Prometheus Operator 的 Prometheus CR 默认按
+# `release: <helm release 名>` 挑选 ScrapeConfig
+# （prometheusSpec.scrapeConfigSelector）。少了它，这份配置不会被选中——
+# exporter 正常跑着，Prometheus 却根本不知道要抓它。
+#
+# 目标地址用 Service 的集群内域名（deployment.yaml 里的 Service），
+# 或者直接写 exporter Pod IP + 端口 9100。
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: ikuai-exporter
+  namespace: monitoring
+  labels:
+    app: ikuai-exporter
+    release: kube-prometheus-stack
+spec:
+  staticConfigs:
+    - targets:
+        - ikuai-exporter.monitoring.svc:9100
+      labels:
+        job: ikuai
+  metricsPath: /metrics
+  scrapeInterval: 30s
+  # scrapeTimeout 应略大于 exporter 的正常响应时间。exporter 内部的采集
+  # 预算是 15s（defaultTimeout），路由器挂死时熔断会让它快速失败。
+  scrapeTimeout: 10s

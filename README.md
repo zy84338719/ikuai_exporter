@@ -74,7 +74,7 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 |------|------|-----------|
 | `-listen` | 非空 | 留空会让 `net.Listen` 落到**随机端口**——进程跑得好好的，Prometheus 什么也抓不到 |
 | `-path` | 非空且以 `/` 开头 | 留空会在注册路由时 **panic**，直接崩在启动阶段 |
-| `-namespace` | 非空 | 留空会让所有指标名变成 `_up`、`_uptime_seconds` 这类裸名 |
+| `-namespace` | 非空，且只能是字母 / 数字 / 下划线（不能以数字开头） | 留空会让所有指标名变成 `_up` 这类裸名；**带了非法字符不会报错，而是被静默改写成下划线**——`-namespace ikuai-exporter` 实际暴露的是 `ikuai_exporter_up`，与配置对不上，仓库自带的告警规则因此全部失配 |
 
 ---
 
@@ -252,11 +252,18 @@ kubectl apply -f deploy/k8s/secret.yaml
 # 3. 部署 Exporter（默认 v4 令牌模式，可在 deployment.yaml 中切换）
 kubectl apply -f deploy/k8s/deployment.yaml
 
-# 4. 若使用 kube-prometheus-stack，创建 ServiceMonitor 自动发现
-kubectl apply -f deploy/k8s/servicemonitor.yaml
+# 4. 若使用 kube-prometheus-stack，接入自动发现（二选一）
+kubectl apply -f deploy/k8s/servicemonitor.yaml   # ServiceMonitor
+# kubectl apply -f deploy/k8s/scrapeconfig.yaml  # ScrapeConfig CRD
 ```
 
 `deploy/k8s/deployment.yaml` 中包含两种模式的注释配置，切换方式见文件内说明。
+
+> ⚠️ **两份清单都带 `release: kube-prometheus-stack` 标签，不能删**：Prometheus
+> Operator 的 Prometheus CR 默认按 `release` 标签挑选 ServiceMonitor /
+> ScrapeConfig。少了这个标签，配置不会被选中——exporter 正常跑着，
+> Prometheus 却不知道要抓它（抓取面上一条 `ikuai_*` 都没有，看起来像 exporter 没起来）。
+> 你的 release 名不是这个，就改成实际名字。
 
 ---
 
@@ -285,15 +292,22 @@ rule_files:
 
 | 告警 | 触发条件 | 级别 | 含义 |
 |---|---|---|---|
-| `IkuaiExporterDown` | `up == 0` 持续 3m | critical | **采集机本身挂了**（最该有却常常缺的一条） |
-| `IkuaiRouterUnreachable` | `ikuai_up == 0` 持续 5m | critical | 路由器不可达 |
-| `IkuaiBreakerOpen` | `ikuai_breaker_state == 1` 持续 5m | critical | 熔断器打开，指标停在上一份成功数据上 |
+| `IkuaiExporterDown` | `up{job=~"ikuai.*"} == 0 持续 3m` | critical | **采集机本身挂了**（最该有却常常缺的一条） |
+| `IkuaiRouterUnreachable` | `ikuai_up == 0 持续 5m` | critical | 路由器不可达 |
+| `IkuaiBreakerOpen` | `ikuai_breaker_state >= 1 持续 5m` | critical | 熔断器打开，指标停在上一份成功数据上。⚠️ 值域是 **0=closed / 1=half_open / 2=open**，跳闸时是 2 —— 写成 `== 1` 只会匹配到半开态，真跳闸反而不告警 |
 | `IkuaiRouterRestarted` | `delta(ikuai_uptime_seconds[10m]) < 0` | info | 路由器重启过（固件升级 / 掉电） |
-| `IkuaiHighMemory` | 内存使用率 > 90% 持续 10m | warning | 内存吃满 |
-| `IkuaiHighCpu` | CPU > 90% 持续 15m | warning | 转发压力或异常流量 |
-| `IkuaiRequestErrors` | 15 分钟内出现非 200 响应 | warning | 采集请求开始出错 |
-| `IkuaiExporterMemoryHigh` | exporter 自身常驻内存 > 200MB 持续 15m | warning | exporter 在漏内存 |
-| `IkuaiBuildInfoUnknown` | `app_build_info{commit="unknown"}` | warning | 构建信息缺失（防 v1.2.1 那类回归） |
+| `IkuaiHighMemory` | `ikuai_memory_used_kibibytes / ikuai_memory_total_kibibytes > 0.9 持续 10m` | warning | 内存吃满 |
+| `IkuaiHighCpu` | `max by (router) (ikuai_cpu_usage_ratio) > 0.9 持续 15m` | warning | 转发压力或异常流量 |
+| `IkuaiRequestErrors` | `increase(ikuai_requests_total{status_code!="200"}[15m]) > 0` | warning | 采集请求开始出错 |
+| `IkuaiExporterMemoryHigh` | `process_resident_memory_bytes > 209715200 持续 15m` | warning | exporter 在漏内存 |
+| `IkuaiCollectLaneFailed` | `ikuai_collect_success == 0 持续 5m` | warning | **某条采集路持续失败**——该路负责的指标整体消失，看板上是「面板空了」而不是报错 |
+| `IkuaiCollectLaneSlow` | `ikuai_collect_duration_seconds > 10 持续 10m` | info | 采集路变慢（指标仍在更新，但抓取可能被 Prometheus 判超时） |
+| `IkuaiWANDataStale` | `ikuai_wan_sample_age_seconds > 300 持续 5m` | warning | **WAN 质量数据陈旧**——固件停止刷新那段历史时，rtt/丢包率仍是旧值且看着正常 |
+| `IkuaiInterfaceLinkDown` | `ikuai_interface_link_state == 0 持续 5m` | warning | 接口的**所有**物理口都没载波（接口级判断，不是单口） |
+| `IkuaiInterfaceRedundancyLost` | `ikuai_interface_ports > 1 and ikuai_interface_ports_up == 1 持续 15m` | info | 聚合接口只剩一个成员口有载波——业务还没断，但已无冗余 |
+| `IkuaiWanPacketLoss` | `ikuai_wan_drop_rate > 5 持续 10m` | warning | WAN 丢包率偏高（固件未文档化单位，实测按百分比理解） |
+| `IkuaiWanLatencyHigh` | `ikuai_wan_rtt_ms > 200 持续 10m` | warning | WAN 延迟偏高 |
+| `IkuaiBuildInfoUnknown` | `app_build_info{commit="unknown"} == 1 持续 10m` | warning | 构建信息缺失（防 v1.2.1 那类回归） |
 
 > `ikuai_uptime_seconds` 是**路由器**的 uptime，跨 exporter 容器重启不归零，
 > 所以它的下跌只可能来自路由器自己重启。

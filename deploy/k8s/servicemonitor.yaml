@@ -1,3 +1,13 @@
+# ServiceMonitor —— kube-prometheus-stack 的自动发现方式。
+#
+# ⚠️ release 标签不能少：Prometheus Operator 的 Prometheus CR 默认按
+# `release: <helm release 名>` 挑选 ServiceMonitor
+# （prometheusSpec.serviceMonitorSelector）。少了这个标签，这份配置不会被
+# 选中——exporter 正常跑着，Prometheus 却根本不知道要抓它（抓取面上一条
+# ikuai_* 都没有，看起来像 exporter 没起来）。
+#
+# 若你的 release 名不是 kube-prometheus-stack，改成实际名字；或者在
+# Prometheus CR 里把 serviceMonitorSelector 改成 matchLabels 其它键。
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -5,6 +15,7 @@ metadata:
   namespace: monitoring
   labels:
     app: ikuai-exporter
+    release: kube-prometheus-stack
 spec:
   selector:
     matchLabels:
