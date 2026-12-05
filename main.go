@@ -127,9 +127,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	mux, err := newMux(oekmetrics.Registry, collector, cfg.MetricsPath, cfg.Namespace)
+	if err != nil {
+		logx.Error("build metrics mux", "err", err)
+		os.Exit(1)
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           newMux(oekmetrics.Registry, collector, cfg.MetricsPath),
+		Handler:           mux,
 		ReadHeaderTimeout: readHeaderTimeout,
 		// net/http recovers a handler panic itself and writes it through
 		// ErrorLog — defaulting to plain text on stderr. Routing that into
@@ -191,11 +197,30 @@ func main() {
 // newMux wires the scrape endpoint and the kubelet probes. A dedicated mux is
 // used rather than http.DefaultServeMux so the catch-all "/" cannot shadow a
 // probe path added later.
-func newMux(gatherer prometheus.Gatherer, collector *metrics.Collector, metricsPath string) http.Handler {
+//
+// An invalid metrics path comes back as an error rather than a panic: the
+// mux rejects the pattern when it is registered, and a crash on startup
+// tells the operator far less than a message naming the offending value.
+// The configuration layer rejects such a path before this point, so the
+// error is the safety net rather than the normal path.
+func newMux(gatherer prometheus.Gatherer, collector *metrics.Collector, metricsPath, namespace string) (http.Handler, error) {
+	if metricsPath == "" || !strings.HasPrefix(metricsPath, "/") {
+		return nil, fmt.Errorf("metrics path %q is not a valid route (it must start with %q)", metricsPath, "/")
+	}
 	mux := http.NewServeMux()
 
 	mux.Handle(metricsPath, promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{
 		EnableOpenMetrics: false,
+		// One bad series must not take down the whole scrape surface: the
+		// registry reports a duplicate label set as a gather error, and
+		// the default handling turns that into a 500 for EVERY metric.
+		// A single duplicated device row would then take the exporter's
+		// whole surface down — and Prometheus would report the exporter
+		// itself as down. ContinueOnError serves the metrics that did
+		// gather; the error still reaches the log through ErrorLog.
+		ErrorHandling: promhttp.ContinueOnError,
+		ErrorLog: slog.NewLogLogger(
+			logx.SlogHandler(logx.WithService(namespace)), slog.LevelError),
 	}))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
@@ -230,7 +255,7 @@ func newMux(gatherer prometheus.Gatherer, collector *metrics.Collector, metricsP
 		_, _ = w.Write([]byte("ready"))
 	})
 
-	return mux
+	return mux, nil
 }
 
 // hostOf extracts the host (no scheme, no port) for use as a default label.

@@ -54,6 +54,8 @@ func TestSampleAgeEdgeCases(t *testing.T) {
 		{"one second old", now - 1, 1},
 		{"one minute old", now - 60, 60},
 		{"millisecond timestamp", (now - 30) * 1000, 30},
+		{"microsecond timestamp", (now - 30) * 1_000_000, 30},
+		{"nanosecond timestamp", (now - 30) * 1_000_000_000, 30},
 		{"router clock ahead", now + 120, 0},
 	}
 	for _, tc := range cases {

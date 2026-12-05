@@ -68,6 +68,14 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 
 缺配置时（没令牌等）与非法值（越界等）一次列全所有问题，退出码 2。
 
+其中三项有硬性要求，因为它们坏了不会报错、只会让抓取面静默失联：
+
+| 配置 | 要求 | 填错的后果 |
+|------|------|-----------|
+| `-listen` | 非空 | 留空会让 `net.Listen` 落到**随机端口**——进程跑得好好的，Prometheus 什么也抓不到 |
+| `-path` | 非空且以 `/` 开头 | 留空会在注册路由时 **panic**，直接崩在启动阶段 |
+| `-namespace` | 非空 | 留空会让所有指标名变成 `_up`、`_uptime_seconds` 这类裸名 |
+
 ---
 
 ## 支持的 Metrics
@@ -107,13 +115,23 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 | `ikuai_collect_duration_seconds{lane}` | Gauge | 该采集路本次耗时（秒）。五条路并行，所以各自的耗时都接近整个 scrape 的耗时 |
 | `ikuai_collect_total{lane}` | Counter | 该采集路自进程启动以来的尝试次数 |
 | `ikuai_wan_sample_age_seconds{interface}` | Gauge | **数据新鲜度**：路由器最新那条 WAN 质量采样距今多少秒。路由器约每分钟刷新一次这段历史，健康值 0–60 秒。⚠️ 没有它，固件停止刷新这段历史时 exporter 会**无限期重复上报同一个旧采样点**——rtt/丢包率看起来完全正常，而按值判断的告警永远不会响 |
-| `ikuai_devices_online_total` | Gauge | 在线 LAN 设备总数 |
+| `ikuai_devices_online_total` | Gauge | 在线 LAN 设备总数。走的是**分页全量**：按路由器自己报的总行数走完（路由器把每页条数压到比请求的 `limit` 更小时，短页不等于取完），同一台设备（按 MAC 判定）只算一次 |
 | `ikuai_device_info{mac,hostname,ip_addr,interface,comment}` | Gauge | 设备信息（值恒为 1） |
 | `ikuai_device_upload_bytes_total{mac,ip_addr}` | Counter | 设备累计上传字节数 |
 | `ikuai_device_download_bytes_total{mac,ip_addr}` | Counter | 设备累计下载字节数 |
 | `ikuai_device_upload_speed_bytes{mac,ip_addr}` | Gauge | 设备实时上传速率（bytes/s） |
 | `ikuai_device_download_speed_bytes{mac,ip_addr}` | Gauge | 设备实时下载速率（bytes/s） |
 | `ikuai_device_connections{mac,ip_addr}` | Gauge | 设备活跃连接数 |
+
+### 抓取面的健壮性
+
+- **一条坏序列不会掀掉整个抓取面**：Prometheus registry 遇到重复的 label set 会报
+  gather 错误，默认处理方式是把**整个** `/metrics` 变成 500——于是一台路由器把同一台
+  设备报了两遍，就能让 exporter 的所有指标一起消失、Prometheus 还会认为 exporter 挂了。
+  现在 exporter 先去重（设备按 MAC、接口按 label 元组），并且抓取面在 gather 出错时
+  继续输出已经取到的指标（错误进日志，不进响应体）。
+- **分页不会打满路由器**：路由器忽略 `page` 参数、每次都回整个集合时，遍历会在
+  「这一页没有任何新设备」处停下，而不是一路翻到 100 页的上限（每次 scrape 100 次请求）。
 
 ## 熔断与弹性指标
 

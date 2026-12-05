@@ -78,6 +78,31 @@ func (c *Config) validate() error {
 	if c.Router == "" {
 		problems = append(problems, "router: 缺失 / missing")
 	}
+	// listen / metrics_path / namespace are checked here because each of
+	// them fails in a way the operator cannot see from the outside:
+	//
+	//   - an empty listen address makes net.Listen fall back to a random
+	//     port: the exporter runs happily while Prometheus scrapes nothing;
+	//   - an empty metrics path makes the mux register an invalid route,
+	//     which panics on startup;
+	//   - a metrics path without a leading slash is not a route at all;
+	//   - an empty namespace turns every metric name into a bare "_name".
+	//
+	// They are configuration problems, so they belong in the aggregated
+	// configuration error — not in a panic or a silently wrong surface.
+	if c.Listen == "" {
+		problems = append(problems,
+			"listen: 缺失 / missing（留空会落到随机端口，抓取面直接失联）")
+	}
+	if c.MetricsPath == "" || !strings.HasPrefix(c.MetricsPath, "/") {
+		problems = append(problems, fmt.Sprintf(
+			"metrics_path: %q 非法 / invalid（必须以 %q 开头，例如 /metrics）",
+			c.MetricsPath, "/"))
+	}
+	if c.Namespace == "" {
+		problems = append(problems,
+			"namespace: 缺失 / missing（留空会让指标名变成 _up 之类）")
+	}
 	if c.BreakerFailures < minBreakerFailures || c.BreakerFailures > maxBreakerFailures {
 		problems = append(problems, fmt.Sprintf(
 			"breaker_failures: %d 不在 [%d,%d] 范围内 / out of range",

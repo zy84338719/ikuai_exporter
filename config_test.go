@@ -221,3 +221,44 @@ func TestLoadConfig_RangeViolation(t *testing.T) {
 		t.Fatal("want error for out-of-range breaker failures")
 	}
 }
+
+// TestLoadConfig_RejectsInvalidListenAndPath pins the configuration values
+// that break the process in ways an operator cannot see.
+//
+//   - an empty listen address makes net.Listen fall back to a random port,
+//     so the exporter keeps running while Prometheus scrapes nothing;
+//   - an empty metrics path makes the mux register an invalid pattern,
+//     which panics at startup;
+//   - a metrics path without a leading slash is not a valid route at all;
+//   - an empty namespace turns every metric name into a bare "_name".
+//
+// They are configuration problems, so they belong in the aggregated
+// configuration error — not in a panic or a silently wrong scrape surface.
+func TestLoadConfig_RejectsInvalidListenAndPath(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"empty listen", []string{"-token", "t", "-listen", ""}, "listen"},
+		{"empty metrics path", []string{"-token", "t", "-path", ""}, "metrics_path"},
+		{"metrics path without leading slash", []string{"-token", "t", "-path", "metrics"}, "metrics_path"},
+		{"empty namespace", []string{"-token", "t", "-namespace", ""}, "namespace"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadConfig(tc.args, os.Stderr)
+			if err == nil {
+				t.Fatalf("want an error for %s", tc.name)
+			}
+			var ce *ConfigError
+			if !errors.As(err, &ce) {
+				t.Fatalf("want *ConfigError, got %T", err)
+			}
+			joined := strings.Join(ce.Problems, "|")
+			if !strings.Contains(joined, tc.want) {
+				t.Errorf("problems = %v, want %q mentioned", ce.Problems, tc.want)
+			}
+		})
+	}
+}

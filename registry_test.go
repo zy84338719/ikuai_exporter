@@ -45,7 +45,10 @@ func TestMetricsSingleRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new ikuai client: %v", err)
 	}
-	mux := newMux(oekmetrics.Registry, metrics.NewCollector("ikuai", "r", client), "/metrics")
+	mux, err := newMux(oekmetrics.Registry, metrics.NewCollector("ikuai", "r", client), "/metrics", "ikuai-test")
+	if err != nil {
+		t.Fatalf("newMux: %v", err)
+	}
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
 	if rec.Code != 200 {

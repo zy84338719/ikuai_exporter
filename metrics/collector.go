@@ -641,8 +641,32 @@ func (c *Collector) collectPhysicalLane(ctx context.Context) (laneResult, error)
 // paging key to `limit` (the SDK used to send the ignored `page_size`), an
 // explicit limit+page walk is what makes devices_online_total mean "all
 // online clients" rather than "the first N".
+//
+// The walk stops on the first of these signals:
+//
+//   - the router's own row count is reached — the authoritative one, and the
+//     only one that survives a router which caps the page size below the
+//     limit we ask for (it then answers with a short page that is NOT the
+//     end of the collection);
+//   - a page comes back empty;
+//   - a full page adds nothing new — the router is answering with the same
+//     collection no matter which page is asked for, and walking to the page
+//     cap would mean a hundred requests per scrape;
+//   - no row count is reported and a page comes back short — the historical
+//     rule, and the only one left when the router tells us nothing.
+//
+// Every device is counted once (see clientKey): the same MAC showing up on
+// two pages is one device, and emitting it twice would put the same label
+// set on the scrape surface twice — which the Prometheus registry rejects,
+// failing the whole gather instead of one series.
 func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, error) {
 	var out []v4Client
+	// index maps a device key to its position in out, so a repeated device
+	// keeps its place and its freshest row.
+	index := make(map[string]int)
+	// total is the router's own row count, when it reports one.
+	total := 0
+
 	for page := 1; page <= maxClientPages; page++ {
 		raw, err := c.monitoring.QueryMonitoringClientsOnline(ctx, &service.MonitoringClientsOnlineQueryOptions{
 			Page:     page,
@@ -659,7 +683,7 @@ func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, erro
 			return nil, err
 		}
 
-		batch, err := decodeClientPage(raw)
+		batch, pageTotal, err := decodeClientPage(raw)
 		if err != nil {
 			if len(out) > 0 {
 				log.CtxError(ctx, "decode clients-online page stopped early",
@@ -668,9 +692,44 @@ func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, erro
 			}
 			return nil, err
 		}
-		out = append(out, batch...)
+		if total == 0 && pageTotal > 0 {
+			total = pageTotal
+		}
 
-		// A short (or empty) page means the collection is exhausted.
+		added := 0
+		for _, d := range batch {
+			key := clientKey(d)
+			if i, ok := index[key]; ok {
+				// The same device again: keep the newer row (a later page
+				// is the fresher one) and count it once.
+				out[i] = d
+				continue
+			}
+			index[key] = len(out)
+			out = append(out, d)
+			added++
+		}
+
+		// An empty page ends the collection.
+		if len(batch) == 0 {
+			return out, nil
+		}
+		// A full page that adds nothing new means the router ignores the
+		// page parameter: every page is the same collection.
+		if added == 0 && len(batch) >= clientPageSize {
+			log.CtxWarn(ctx, "clients-online paging made no progress; the router appears to ignore the page parameter",
+				"page", page, "collected", len(out))
+			return out, nil
+		}
+		if total > 0 {
+			// The router's own count is authoritative — keep walking until
+			// it is reached, even when the page came back short.
+			if len(out) >= total {
+				return out, nil
+			}
+			continue
+		}
+		// No row count: a short page means the collection is exhausted.
 		if len(batch) < clientPageSize {
 			return out, nil
 		}
@@ -680,38 +739,107 @@ func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, erro
 	return out, nil
 }
 
+// clientKey identifies a device across pages.
+//
+// The MAC is the identity the rest of the exporter uses (the device series
+// are keyed by mac + ip_addr). A row without a MAC falls back to the address
+// it was seen at, so two such rows are not folded into one.
+func clientKey(d v4Client) string {
+	if d.Mac != "" {
+		return "mac:" + strings.ToLower(d.Mac)
+	}
+	return "ip:" + d.IPAddr + "|if:" + d.Interface
+}
+
 // decodeClientPage peels whichever wrapping shape the router used. The v4 API
 // answers lists three ways — a bare array, {"data": [...]}, and
 // {"<group>_data": [...], "<group>_total": n} (the object-group / DHCP list
 // style) — and the firmware is not consistent about which, so all three are
 // accepted rather than betting on one.
-func decodeClientPage(raw json.RawMessage) ([]v4Client, error) {
+//
+// The second return value is the router's own row count, or 0 when the
+// payload carries none. The count sits beside the member array, which the
+// SDK's envelope keeps for the group shape ("<group>_total") and for a
+// "data" array answered inside "results".
+func decodeClientPage(raw json.RawMessage) ([]v4Client, int, error) {
 	var bare []v4Client
 	if err := json.Unmarshal(raw, &bare); err == nil {
-		return bare, nil
+		return bare, 0, nil
 	}
 
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, oekerrors.Wrap(err, "clients-online payload is neither an array nor an object")
+		return nil, 0, oekerrors.Wrap(err, "clients-online payload is neither an array nor an object")
 	}
 	if inner, ok := obj["data"]; ok {
 		var out []v4Client
 		if err := json.Unmarshal(inner, &out); err != nil {
-			return nil, oekerrors.Wrap(err, "clients-online data key is not an array")
+			return nil, 0, oekerrors.Wrap(err, "clients-online data key is not an array")
 		}
-		return out, nil
+		return out, pageTotalIn(obj), nil
 	}
-	for key, inner := range obj {
-		if strings.HasSuffix(key, "_data") {
-			var out []v4Client
-			if err := json.Unmarshal(inner, &out); err != nil {
-				return nil, oekerrors.Wrap(err, "clients-online collection key is not an array", "key", key)
-			}
-			return out, nil
+	// The collection key is picked in sorted order: map iteration order is
+	// random, and a payload carrying two "<group>_data" keys would decode
+	// differently from one call to the next.
+	for _, key := range sortedKeys(obj) {
+		if !strings.HasSuffix(key, "_data") {
+			continue
+		}
+		var out []v4Client
+		if err := json.Unmarshal(obj[key], &out); err != nil {
+			return nil, 0, oekerrors.Wrap(err, "clients-online collection key is not an array", "key", key)
+		}
+		return out, pageTotalIn(obj), nil
+	}
+	return nil, 0, oekerrors.New("clients-online response had no recognisable collection key")
+}
+
+// pageTotalIn reads the router's own row count out of a decoded page object.
+//
+// The count sits beside the member array: "total" next to a "data" array,
+// "<group>_total" next to a "<group>_data" array. It is 0 when the endpoint
+// reports none — then the walk falls back to the page-length rule.
+//
+// The count is read from the payload the exporter already decoded, not from
+// the SDK's client-wide "last page info" slot: that slot is shared by every
+// request the client makes, and the five collection lanes run concurrently
+// against one client, so the number read there could belong to another lane's
+// response.
+func pageTotalIn(obj map[string]json.RawMessage) int {
+	if n, ok := decodeInt(obj["total"]); ok {
+		return n
+	}
+	// The group endpoints report their count under "<group>_total" and
+	// never under "total". The first group key in sorted order wins, so
+	// the result never depends on map iteration order.
+	for _, key := range sortedKeys(obj) {
+		if !strings.HasSuffix(key, "_total") {
+			continue
+		}
+		if n, ok := decodeInt(obj[key]); ok {
+			return n
 		}
 	}
-	return nil, oekerrors.New("clients-online response had no recognisable collection key")
+	return 0
+}
+
+// decodeInt reads an integer out of a raw JSON value. A value that is not a
+// number — or not a number in string form — reads as "no count".
+func decodeInt(raw json.RawMessage) (int, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n, true
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
 }
 
 func (c *Collector) collectSystem(emit emitter, s *v4SystemData) {
@@ -778,7 +906,22 @@ func (c *Collector) collectWANQuality(emit emitter, history []v4WanStatPoint) {
 		if p.Interface == "" {
 			continue
 		}
-		if cur, ok := latest[p.Interface]; !ok || p.Timestamp > cur.Timestamp {
+		cur, ok := latest[p.Interface]
+		if !ok {
+			latest[p.Interface] = p
+			continue
+		}
+		switch {
+		case p.Timestamp <= 0 && cur.Timestamp <= 0:
+			// Neither timestamp is usable. The history is a rolling buffer
+			// the router appends to, so the later entry is the newer
+			// sample — comparing timestamps alone kept the OLDEST entry
+			// forever, and the freshness metric cannot catch it either:
+			// a missing timestamp yields age 0, which reads as "brand new".
+			latest[p.Interface] = p
+		case p.Timestamp > 0 && (cur.Timestamp <= 0 || p.Timestamp > cur.Timestamp):
+			// The new sample carries a usable timestamp and the current
+			// one either carries none or is older.
 			latest[p.Interface] = p
 		}
 	}
@@ -814,16 +957,24 @@ func (c *Collector) collectWANQuality(emit emitter, history []v4WanStatPoint) {
 // Timestamps in the low range (0, or anything before the Unix epoch) carry no
 // usable age and yield 0 — "unknown" beats a fabricated number, because 0
 // reads as "brand new" and would hide exactly the staleness this metric
-// exists to expose. Millisecond timestamps are converted: some firmware
-// builds use them, and without the conversion the age would come out
-// billions of seconds.
+// exists to expose. The unit is taken from the magnitude of the
+// timestamp: firmware builds differ on whether they count seconds,
+// milliseconds, microseconds or nanoseconds, and a microsecond timestamp
+// read as milliseconds lands so far in the future that the age clamps to 0
+// — which reads as "brand new" and hides the very staleness this metric
+// exists to expose.
 func sampleAge(ts int64, now int64) float64 {
 	if ts <= 0 {
 		return 0
 	}
 	sec := ts
-	if ts > 1e12 { // milliseconds
-		sec = ts / 1000
+	switch {
+	case ts >= 1e17: // nanoseconds
+		sec = ts / 1e9
+	case ts >= 1e14: // microseconds
+		sec = ts / 1e6
+	case ts >= 1e11: // milliseconds
+		sec = ts / 1e3
 	}
 	age := now - sec
 	if age < 0 {
@@ -897,6 +1048,14 @@ func (c *Collector) collectIfaces(emit emitter, checks []v4IFaceCheck, streams [
 	for _, ck := range checks {
 		checkMap[ck.Interface] = ck
 	}
+	// The same interface can show up twice in one response. Emitting it
+	// twice puts the same label set on the scrape surface twice, and the
+	// Prometheus registry rejects that — which fails the whole gather
+	// instead of one series.
+	type ifaceKey struct {
+		iface, ipAddr, comment string
+	}
+	seen := make(map[ifaceKey]bool, len(streams))
 	for _, s := range streams {
 		iface := s.Interface
 		ipAddr := s.IPAddr
@@ -904,6 +1063,11 @@ func (c *Collector) collectIfaces(emit emitter, checks []v4IFaceCheck, streams [
 		if comment == "" {
 			comment = iface
 		}
+		key := ifaceKey{iface, ipAddr, comment}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 
 		// upVal mirrors iKuai's line check (iface_check), not the physical
 		// link state. A real router only runs line checks on WAN lines: its

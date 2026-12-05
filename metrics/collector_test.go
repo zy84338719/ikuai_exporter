@@ -239,34 +239,40 @@ func TestClientsOnlinePaging(t *testing.T) {
 // uses, since the firmware is not consistent about which one it returns.
 func TestDecodeClientPageShapes(t *testing.T) {
 	tests := []struct {
-		name string
-		body string
-		want int
+		name  string
+		body  string
+		want  int
+		total int
 	}{
-		{"data key", `{"data":[{"mac":"a"},{"mac":"b"}]}`, 2},
-		{"bare array", `[{"mac":"a"},{"mac":"b"},{"mac":"c"}]`, 3},
-		{"group_data key", `{"clients_online_data":[{"mac":"a"}],"clients_online_total":1}`, 1},
-		{"empty data", `{"data":[]}`, 0},
-		{"null data", `{"data":null}`, 0},
+		{"data key", `{"data":[{"mac":"a"},{"mac":"b"}]}`, 2, 0},
+		{"data key with a row count", `{"data":[{"mac":"a"}],"total":7}`, 1, 7},
+		{"bare array", `[{"mac":"a"},{"mac":"b"},{"mac":"c"}]`, 3, 0},
+		{"group_data key", `{"clients_online_data":[{"mac":"a"}],"clients_online_total":1}`, 1, 1},
+		{"row count as a string", `{"clients_online_data":[{"mac":"a"}],"clients_online_total":"5"}`, 1, 5},
+		{"empty data", `{"data":[]}`, 0, 0},
+		{"null data", `{"data":null}`, 0, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := decodeClientPage(json.RawMessage(tt.body))
+			got, total, err := decodeClientPage(json.RawMessage(tt.body))
 			if err != nil {
 				t.Fatalf("decodeClientPage(%s): %v", tt.body, err)
 			}
 			if len(got) != tt.want {
 				t.Errorf("decodeClientPage(%s) = %d items, want %d", tt.body, len(got), tt.want)
 			}
+			if total != tt.total {
+				t.Errorf("decodeClientPage(%s) row count = %d, want %d", tt.body, total, tt.total)
+			}
 		})
 	}
 }
 
 func TestDecodeClientPageRejectsUnknown(t *testing.T) {
-	if _, err := decodeClientPage(json.RawMessage(`{"unexpected":123}`)); err == nil {
+	if _, _, err := decodeClientPage(json.RawMessage(`{"unexpected":123}`)); err == nil {
 		t.Error("expected an error for a payload with no recognisable collection key")
 	}
-	if _, err := decodeClientPage(json.RawMessage(`"not-json"`)); err == nil {
+	if _, _, err := decodeClientPage(json.RawMessage(`"not-json"`)); err == nil {
 		t.Error("expected an error for a non-JSON payload")
 	}
 }
