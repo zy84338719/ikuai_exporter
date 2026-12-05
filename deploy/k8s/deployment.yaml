@@ -56,14 +56,25 @@ spec:
               port: 9100
             initialDelaySeconds: 5
             periodSeconds: 30
+          # The readiness probe must NOT depend on the router.
+          #
+          # A NotReady pod is dropped from the Service's endpoints, and a
+          # ServiceMonitor only scrapes ready pods — so a router outage
+          # would take the scrape target away exactly when the "the router
+          # is unreachable" alarm is supposed to fire. The exporter's whole
+          # job is to report the router's state; it can do that while the
+          # router is down. The router's health therefore lives in the
+          # metrics (ikuai_up) and in the IkuaiRouterUnreachable alarm, not
+          # in the pod's readiness.
+          #
+          # /ready (which really probes the router) stays available for
+          # humans and for setups that want to drain the pod.
           readinessProbe:
             httpGet:
-              path: /ready
+              path: /live
               port: 9100
             initialDelaySeconds: 5
             periodSeconds: 10
-            # /ready probes the router; allow a few failures before marking
-            # the pod not ready so a flapping router doesn't thrash it.
             failureThreshold: 3
           resources:
             requests:

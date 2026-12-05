@@ -38,6 +38,7 @@ flag 的默认值也从它渲染——两处缺省不会各自漂移。
 | `IKUAI_INSECURE` | `-insecure` | 跳过 TLS 证书验证 |
 | `IKUAI_BREAKER_FAILURES` | `-breaker-failures` | 连续失败多少次触发熔断 |
 | `IKUAI_BREAKER_COOLDOWN` | `-breaker-cooldown` | 熔断冷却时长 |
+| `IKUAI_COLLECT_TIMEOUT` | `-collect-timeout` | 单次 scrape 的采集预算（默认 9s，须短于 Prometheus 的 `scrape_timeout`） |
 
 环境变量要**非空**才生效：`IKUAI_INSECURE=false` 这类显式零值有效，空串视同未设置。
 
@@ -175,6 +176,7 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 | `-insecure` | `true` | 跳过 TLS 证书验证（由传输层承担，见「熔断与弹性指标」） |
 | `-breaker-failures` | `3` | 连续失败多少次触发熔断 |
 | `-breaker-cooldown` | `30s` | 熔断冷却时长（到期后半开，放一个探测请求） |
+| `-collect-timeout` | `9s` | 单次 scrape 的采集预算。**必须短于 Prometheus 的 `scrape_timeout`**（默认 10s）：路由器挂死时要赶在超时前给出 `ikuai_up=0`，而不是让抓取在客户端侧超时——那会被读成「采集机挂了」，把排查引到错的机器上 |
 | `-config` | `""` | YAML 配置文件路径（只认命令行） |
 
 ### HTTP 端点
@@ -183,7 +185,13 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 |------|------|
 | `/metrics` | Prometheus 指标 |
 | `/live`、`/healthz` | 存活探针（进程在跑即 200，不触碰路由器） |
-| `/ready` | 就绪探针（**真实探测路由器**，不可达返回 503，供 kubelet readiness 用） |
+| `/ready` | 就绪探针（**真实探测路由器**，不可达返回 503） |
+
+> 仓库自带的 k8s 清单把 readiness 指向 `/live` 而不是 `/ready`：
+> NotReady 的 Pod 会被移出 Service 端点，而 ServiceMonitor 只抓就绪的 Pod——
+> 路由器一挂，抓取目标就消失了，「路由器不可达」这条告警反而永远不响。
+> 路由器的健康状态由指标 `ikuai_up` 与 `IkuaiRouterUnreachable` 负责；
+> `/ready` 仍然保留给人工排查与需要据此摘掉 Pod 的场景。
 
 进程收到 `SIGINT`/`SIGTERM` 时按 `bootstrap` 生命周期编排优雅关停：先停止对外服务并等待在途
 scrape 结束，再关闭 ikuai-api 客户端，最后退出。Kubernetes 侧已配置
