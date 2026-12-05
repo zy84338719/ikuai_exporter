@@ -1,0 +1,66 @@
+{
+  "iface_check": [
+    {
+      "gateway": "192.0.2.21",
+      "id": 1,
+      "interface": "wan1",
+      "internet": "PPPOE",
+      "ip_addr": "192.0.2.20",
+      "parent_interface": "wan1",
+      "result": "success",
+      "updatetime": "1795971670"
+    }
+  ],
+  "iface_stream": [
+    {
+      "comment": "",
+      "connect_num": "--",
+      "download": 3985224,
+      "interface": "lan1",
+      "ip_addr": "192.0.2.22",
+      "total_down": 409405731656,
+      "total_up": 2846076121243,
+      "upload": 126730
+    },
+    {
+      "comment": "",
+      "connect_num": "--",
+      "download": 65300,
+      "interface": "lan2",
+      "ip_addr": "192.0.2.23",
+      "total_down": 98653774310,
+      "total_up": 56420279397,
+      "upload": 61276
+    },
+    {
+      "comment": "",
+      "connect_num": "--",
+      "download": 0,
+      "interface": "doc_app_default",
+      "ip_addr": "192.0.2.24",
+      "total_down": 0,
+      "total_up": 0,
+      "upload": 0
+    },
+    {
+      "comment": "",
+      "connect_num": "--",
+      "download": 0,
+      "interface": "doc_net",
+      "ip_addr": "192.0.2.25",
+      "total_down": 0,
+      "total_up": 0,
+      "upload": 0
+    },
+    {
+      "comment": "",
+      "connect_num": "935",
+      "download": 3986985,
+      "interface": "wan1",
+      "ip_addr": "192.0.2.20",
+      "total_down": 503171233016,
+      "total_up": 2956284373998,
+      "upload": 217590
+    }
+  ]
+}

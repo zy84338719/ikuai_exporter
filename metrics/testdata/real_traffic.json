@@ -1,0 +1,553 @@
+{
+  "wans_stat_history": [
+    {
+      "download": "4006.96",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.11,
+      "rtt": 4.44,
+      "timestamp": 1796496660,
+      "upload": "942.44"
+    },
+    {
+      "download": "3043.42",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.09,
+      "rtt": 4.4,
+      "timestamp": 1796496720,
+      "upload": "7060.64"
+    },
+    {
+      "download": "578.86",
+      "drop_rate": 1,
+      "interface": "wan1",
+      "jitter": 0.27,
+      "rtt": 4.51,
+      "timestamp": 1796496780,
+      "upload": "7594.38"
+    },
+    {
+      "download": "3629.71",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.15,
+      "rtt": 4.46,
+      "timestamp": 1796496840,
+      "upload": "149.01"
+    },
+    {
+      "download": "3172.57",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.24,
+      "rtt": 4.54,
+      "timestamp": 1796496900,
+      "upload": "6443.17"
+    },
+    {
+      "download": "929.69",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.21,
+      "rtt": 4.51,
+      "timestamp": 1796496960,
+      "upload": "7393.54"
+    },
+    {
+      "download": "4941.51",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.12,
+      "rtt": 4.42,
+      "timestamp": 1796497020,
+      "upload": "3095.39"
+    },
+    {
+      "download": "5634.14",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.15,
+      "rtt": 4.4,
+      "timestamp": 1796497080,
+      "upload": "1886.97"
+    },
+    {
+      "download": "57.88",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.16,
+      "rtt": 4.47,
+      "timestamp": 1796497140,
+      "upload": "576.61"
+    },
+    {
+      "download": "3061.85",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.33,
+      "rtt": 4.45,
+      "timestamp": 1796497200,
+      "upload": "4964.55"
+    },
+    {
+      "download": "3059.56",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.16,
+      "rtt": 4.43,
+      "timestamp": 1796497260,
+      "upload": "5464.13"
+    },
+    {
+      "download": "114.24",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.23,
+      "rtt": 4.5,
+      "timestamp": 1796497320,
+      "upload": "7730.97"
+    },
+    {
+      "download": "1167.83",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.23,
+      "rtt": 4.49,
+      "timestamp": 1796497380,
+      "upload": "4833.59"
+    },
+    {
+      "download": "49.74",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.09,
+      "rtt": 4.42,
+      "timestamp": 1796497440,
+      "upload": "1197.80"
+    },
+    {
+      "download": "1364.06",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.07,
+      "rtt": 4.44,
+      "timestamp": 1796497500,
+      "upload": "649.67"
+    },
+    {
+      "download": "1498.16",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.14,
+      "rtt": 4.46,
+      "timestamp": 1796497560,
+      "upload": "856.61"
+    },
+    {
+      "download": "86.03",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.13,
+      "rtt": 4.48,
+      "timestamp": 1796497620,
+      "upload": "4731.10"
+    },
+    {
+      "download": "1812.88",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.17,
+      "rtt": 4.44,
+      "timestamp": 1796497680,
+      "upload": "1180.08"
+    },
+    {
+      "download": "3681.97",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.2,
+      "rtt": 4.49,
+      "timestamp": 1796497740,
+      "upload": "527.69"
+    },
+    {
+      "download": "2138.82",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.18,
+      "rtt": 4.51,
+      "timestamp": 1796497800,
+      "upload": "40.56"
+    },
+    {
+      "download": "2812.63",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.1,
+      "rtt": 4.44,
+      "timestamp": 1796497860,
+      "upload": "60.45"
+    },
+    {
+      "download": "2066.81",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.25,
+      "rtt": 4.49,
+      "timestamp": 1796497920,
+      "upload": "3695.61"
+    },
+    {
+      "download": "6264.95",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.19,
+      "rtt": 4.51,
+      "timestamp": 1796497980,
+      "upload": "748.40"
+    },
+    {
+      "download": "2110.56",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.48,
+      "rtt": 4.6,
+      "timestamp": 1796498040,
+      "upload": "583.68"
+    },
+    {
+      "download": "4662.93",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.1,
+      "rtt": 4.41,
+      "timestamp": 1796498100,
+      "upload": "232.57"
+    },
+    {
+      "download": "5143.31",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.14,
+      "rtt": 4.44,
+      "timestamp": 1796498160,
+      "upload": "2830.56"
+    },
+    {
+      "download": "4746.98",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.42,
+      "rtt": 4.6,
+      "timestamp": 1796498220,
+      "upload": "92.56"
+    },
+    {
+      "download": "5726.73",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.22,
+      "rtt": 4.44,
+      "timestamp": 1796498280,
+      "upload": "65.59"
+    },
+    {
+      "download": "5289.99",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.84,
+      "rtt": 4.67,
+      "timestamp": 1796498340,
+      "upload": "2091.29"
+    },
+    {
+      "download": "8737.12",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.11,
+      "rtt": 4.44,
+      "timestamp": 1796498400,
+      "upload": "1535.01"
+    },
+    {
+      "download": "46.86",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.23,
+      "rtt": 4.54,
+      "timestamp": 1796498460,
+      "upload": "5892.09"
+    },
+    {
+      "download": "350.37",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.15,
+      "rtt": 4.4,
+      "timestamp": 1796498520,
+      "upload": "2030.70"
+    },
+    {
+      "download": "5504.45",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.2,
+      "rtt": 4.46,
+      "timestamp": 1796498580,
+      "upload": "2065.64"
+    },
+    {
+      "download": "1344.52",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.16,
+      "rtt": 4.46,
+      "timestamp": 1796498640,
+      "upload": "3078.64"
+    },
+    {
+      "download": "464.16",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.28,
+      "rtt": 4.49,
+      "timestamp": 1796498700,
+      "upload": "3642.41"
+    },
+    {
+      "download": "2893.06",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.17,
+      "rtt": 4.43,
+      "timestamp": 1796498760,
+      "upload": "8819.79"
+    },
+    {
+      "download": "8288.25",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.37,
+      "rtt": 4.46,
+      "timestamp": 1796498820,
+      "upload": "2390.62"
+    },
+    {
+      "download": "3199.53",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.11,
+      "rtt": 4.43,
+      "timestamp": 1796498880,
+      "upload": "151.23"
+    },
+    {
+      "download": "4763.65",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.11,
+      "rtt": 4.38,
+      "timestamp": 1796498940,
+      "upload": "5532.55"
+    },
+    {
+      "download": "6808.73",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.17,
+      "rtt": 4.48,
+      "timestamp": 1796499000,
+      "upload": "1813.73"
+    },
+    {
+      "download": "2569.23",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.3,
+      "rtt": 4.48,
+      "timestamp": 1796499060,
+      "upload": "582.70"
+    },
+    {
+      "download": "3980.75",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.16,
+      "rtt": 4.45,
+      "timestamp": 1796499120,
+      "upload": "1561.04"
+    },
+    {
+      "download": "5771.56",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.16,
+      "rtt": 4.46,
+      "timestamp": 1796499180,
+      "upload": "8569.07"
+    },
+    {
+      "download": "49.86",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.19,
+      "rtt": 4.5,
+      "timestamp": 1796499240,
+      "upload": "3695.45"
+    },
+    {
+      "download": "2387.80",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.1,
+      "rtt": 4.48,
+      "timestamp": 1796499300,
+      "upload": "70.65"
+    },
+    {
+      "download": "4212.45",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.11,
+      "rtt": 4.44,
+      "timestamp": 1796499360,
+      "upload": "77.89"
+    },
+    {
+      "download": "151.40",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.07,
+      "rtt": 4.4,
+      "timestamp": 1796499420,
+      "upload": "983.51"
+    },
+    {
+      "download": "5184.16",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.1,
+      "rtt": 4.4,
+      "timestamp": 1796499480,
+      "upload": "2271.83"
+    },
+    {
+      "download": "52.40",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.11,
+      "rtt": 4.37,
+      "timestamp": 1796499540,
+      "upload": "6101.65"
+    },
+    {
+      "download": "986.63",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.12,
+      "rtt": 4.44,
+      "timestamp": 1796499600,
+      "upload": "1258.31"
+    },
+    {
+      "download": "4778.00",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.29,
+      "rtt": 4.54,
+      "timestamp": 1796499660,
+      "upload": "259.28"
+    },
+    {
+      "download": "5057.77",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.73,
+      "rtt": 4.93,
+      "timestamp": 1796499720,
+      "upload": "5814.84"
+    },
+    {
+      "download": "3021.17",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.11,
+      "rtt": 4.44,
+      "timestamp": 1796499780,
+      "upload": "58.53"
+    },
+    {
+      "download": "1455.42",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.06,
+      "rtt": 4.42,
+      "timestamp": 1796499840,
+      "upload": "319.96"
+    },
+    {
+      "download": "13.07",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.17,
+      "rtt": 4.46,
+      "timestamp": 1796499900,
+      "upload": "569.21"
+    },
+    {
+      "download": "2257.20",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.09,
+      "rtt": 4.46,
+      "timestamp": 1796499960,
+      "upload": "68.19"
+    },
+    {
+      "download": "33.52",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.12,
+      "rtt": 4.46,
+      "timestamp": 1796500020,
+      "upload": "852.44"
+    },
+    {
+      "download": "4516.56",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.1,
+      "rtt": 4.41,
+      "timestamp": 1796500080,
+      "upload": "478.73"
+    },
+    {
+      "download": "154.31",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.05,
+      "rtt": 4.39,
+      "timestamp": 1796500140,
+      "upload": "178.81"
+    },
+    {
+      "download": "7147.44",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.09,
+      "rtt": 4.46,
+      "timestamp": 1796500200,
+      "upload": "321.51"
+    },
+    {
+      "download": "15.99",
+      "drop_rate": 0,
+      "interface": "wan1",
+      "jitter": 0.1,
+      "rtt": 4.43,
+      "timestamp": 1796500260,
+      "upload": "11.64"
+    }
+  ]
+}

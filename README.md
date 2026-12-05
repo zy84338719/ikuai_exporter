@@ -355,6 +355,28 @@ GOWORK=off go test ./...
 printf 'go 1.26.0\n\nuse (\n\t.\n\t../ikuai-api\n)\n' > go.work
 ```
 
+### 真机回放夹具
+
+`metrics/testdata/real_*.json` 是从**真机**（iKuai v4 固件）的 `/monitoring/*`
+响应里摘出来的离线夹具：字段名、类型、嵌套与条数照抄真机，数值原样保留，只有
+标识符（MAC / 主机名 / IP / 设备 ID / 备注）换成合成值。
+
+为什么要有它们：手写夹具只覆盖「我们以为固件长什么样」。真机上同一个
+`connect_num` 在两个端点里是**两种形态**——clients 是数字、interfaces 是数字
+字符串，还有 5 个接口直接报 `"--"`（没报）；`total` 随页给出；固件**忽略
+`limit`**。这些只有真机 payload 才看得出来。
+
+```bash
+# 从真机原始响应重新生成（原始响应含真实 MAC / 主机名 / IP，只放在仓库外）
+python3 scripts/build_real_fixtures.py --raw-dir /tmp/real --out-dir metrics/testdata
+```
+
+合成值与真机一样**保持唯一性**（19 台设备 = 19 个不同 MAC）：设备指标是按
+`(mac, ip_addr)` 去重的，标识符一旦塌缩成同一个常量，19 台会被读成 1 台——夹具
+反而讲出与真机相反的故事。脚本自带断言（唯一性 + 无残留真实标识符），不过就中止。
+
+原始响应**不要入库**。
+
 ### 工程规范
 
 本项目遵循 [oekit](https://oekit.github.io) 的工程契约：

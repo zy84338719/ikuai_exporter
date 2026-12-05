@@ -1,0 +1,64 @@
+{
+  "ether_info": {
+    "eth0": {
+      "bindmod": 0,
+      "driver": "igc",
+      "duplex": 1,
+      "interface": "lan1",
+      "link": 1,
+      "lock": 0,
+      "mac": "aa:bb:cc:00:00:13",
+      "model": "Intel Corporation Ethernet Controller I226-V",
+      "speed": 1000,
+      "type": "TP"
+    },
+    "eth1": {
+      "bindmod": 0,
+      "driver": "igc",
+      "duplex": 1,
+      "interface": "lan2",
+      "link": 1,
+      "lock": 0,
+      "mac": "aa:bb:cc:00:00:14",
+      "model": "Intel Corporation Ethernet Controller I226-V",
+      "speed": 1000,
+      "type": "TP"
+    },
+    "eth2": {
+      "bindmod": 0,
+      "driver": "igc",
+      "duplex": 1,
+      "interface": "lan2",
+      "link": 1,
+      "lock": 0,
+      "mac": "aa:bb:cc:00:00:15",
+      "model": "Intel Corporation Ethernet Controller I226-V",
+      "speed": 1000,
+      "type": "TP"
+    },
+    "eth3": {
+      "bindmod": 0,
+      "driver": "igc",
+      "duplex": 1,
+      "interface": "wan1",
+      "link": 1,
+      "lock": 0,
+      "mac": "aa:bb:cc:00:00:16",
+      "model": "Intel Corporation Ethernet Controller I226-V",
+      "speed": 1000,
+      "type": "TP"
+    },
+    "vnet": {
+      "bindmod": 0,
+      "driver": "kvm",
+      "duplex": 1,
+      "interface": "Null",
+      "link": 1,
+      "lock": 0,
+      "mac": "aa:bb:cc:00:00:17",
+      "model": "Kvm Virtual Bridge Enternet Controller",
+      "speed": 1000,
+      "type": "TP"
+    }
+  }
+}

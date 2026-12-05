@@ -1,0 +1,75 @@
+{
+  "sysinfo": {
+    "boot_time": 1795971640,
+    "cpu": [
+      "16.38%",
+      "17.65%",
+      "21.57%",
+      "11.00%",
+      "15.84%"
+    ],
+    "cputemp": [
+      52
+    ],
+    "disk": {
+      "available_size": 9576556,
+      "partition": "/etc/log",
+      "timestamp": 1796500287,
+      "total_size": 10218772,
+      "use_percent": "1%",
+      "used_size": 101544
+    },
+    "freq": [
+      "1363",
+      "1581",
+      "1703",
+      "1113"
+    ],
+    "gwid": "dev-017",
+    "hostname": "dev-018",
+    "ip_addr": "192.0.2.22",
+    "link_status": 0,
+    "memory": {
+      "available": 7479196,
+      "buffers": 803588,
+      "cached": 6985932,
+      "free": 173932,
+      "total": 16238588,
+      "used": "53%"
+    },
+    "online_user": {
+      "count": 19,
+      "count_2g": 0,
+      "count_5g": 0,
+      "count_wired": 19,
+      "count_wireless": 0
+    },
+    "power": "2.6W",
+    "stream": {
+      "connect_num": 970,
+      "download": 2270033,
+      "icmp_connect_num": 1,
+      "tcp_connect_num": 146,
+      "total_down": 505721602441,
+      "total_up": 2899879959482,
+      "udp_connect_num": 804,
+      "upload": 95298
+    },
+    "uptime": 528647,
+    "verinfo": {
+      "arch": "x86",
+      "bootguide": "hd",
+      "build_date": 202611101445,
+      "is_enterprise": 0,
+      "modelname": "",
+      "sn": "",
+      "support_dingtalk": 0,
+      "support_i18n": 0,
+      "support_lcd": 0,
+      "sysbit": "x64",
+      "verflags": "",
+      "version": "4.0.317",
+      "verstring": "4.0.317 x64 Build202611101445"
+    }
+  }
+}
