@@ -35,6 +35,17 @@ const readHeaderTimeout = 5 * time.Second
 // pin kubelet's readiness request open.
 const readyTimeout = 5 * time.Second
 
+// writeTimeout bounds one response. It has to stay above the collection
+// budget plus the time it takes to encode the scrape surface: a client that
+// stops reading must not hold a connection (and its goroutine) open
+// forever, the same way readHeaderTimeout keeps a stalled client from
+// pinning one.
+const writeTimeout = 30 * time.Second
+
+// idleTimeout bounds the keep-alive idle window: a client that opens a
+// connection and never uses it must not pin a goroutine either.
+const idleTimeout = 60 * time.Second
+
 func main() {
 	// The logging backend must be installed before anything logs — including
 	// the configuration error path below. The namespace is not known yet
@@ -101,7 +112,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	collector := metrics.NewCollector(cfg.Namespace, routerLabel, client)
+	// The collection budget comes from the configuration: it has to stay
+	// below Prometheus's scrape_timeout, so a router that stops
+	// answering is reported as ikuai_up=0 rather than as a scrape that
+	// timed out on the client side.
+	collector := metrics.NewCollector(cfg.Namespace, routerLabel, client,
+		metrics.WithCollectTimeout(cfg.CollectTimeout))
 
 	// Registering the client closer before the server means AddResource's
 	// reverse-order close drains the listener first and only then releases the
@@ -137,6 +153,8 @@ func main() {
 		Addr:              cfg.Listen,
 		Handler:           mux,
 		ReadHeaderTimeout: readHeaderTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
 		// net/http recovers a handler panic itself and writes it through
 		// ErrorLog — defaulting to plain text on stderr. Routing that into
 		// logx keeps panics and TLS handshake errors inside the structured

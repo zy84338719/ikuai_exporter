@@ -33,6 +33,12 @@ type Config struct {
 	Insecure        bool          `yaml:"insecure"         default:"true"           env:"IKUAI_INSECURE"`
 	BreakerFailures uint          `yaml:"breaker_failures" default:"3"   env:"IKUAI_BREAKER_FAILURES"`
 	BreakerCooldown time.Duration `yaml:"breaker_cooldown" default:"30s" env:"IKUAI_BREAKER_COOLDOWN"`
+	// CollectTimeout bounds one scrape's collection. It has to stay below
+	// Prometheus's scrape_timeout: a router that stops answering must not
+	// push the scrape past the client's deadline, or the failure is
+	// reported as "the exporter is down" instead of "the router is
+	// unreachable" (ikuai_up=0).
+	CollectTimeout time.Duration `yaml:"collect_timeout" default:"9s" env:"IKUAI_COLLECT_TIMEOUT"`
 }
 
 // 熔断参数的合法区间。
@@ -46,6 +52,10 @@ const (
 	minBreakerFailures = 1
 	maxBreakerFailures = 100
 	maxBreakerCooldown = 10 * time.Minute
+	// maxCollectTimeout caps the collection budget: past a few minutes the
+	// scrape is hopeless anyway, and a runaway budget would pin a scrape
+	// goroutine (and the collector's lock) for that long.
+	maxCollectTimeout = 5 * time.Minute
 )
 
 // ConfigError 是配置问题的汇总错误：一次列全所有问题，而不是只报第一个。
@@ -118,6 +128,12 @@ func (c *Config) validate() error {
 			"breaker_cooldown: %s 不在 (0,%s] 范围内 / out of range",
 			c.BreakerCooldown, maxBreakerCooldown))
 	}
+	if c.CollectTimeout <= 0 || c.CollectTimeout > maxCollectTimeout {
+		problems = append(problems, fmt.Sprintf(
+			"collect_timeout: %s 不在 (0,%s] 范围内 / out of range（它必须短于 "+
+				"Prometheus 的 scrape_timeout，否则路由器挂死时抓取会在客户端侧超时）",
+			c.CollectTimeout, maxCollectTimeout))
+	}
 	if len(problems) == 0 {
 		return nil
 	}
@@ -180,6 +196,7 @@ type flagTargets struct {
 	insecure        bool
 	breakerFailures uint
 	breakerCooldown time.Duration
+	collectTimeout  time.Duration
 	configPath      string
 }
 
@@ -199,6 +216,7 @@ func (t *flagTargets) register(fs *flag.FlagSet, d Config) map[string]func(*Conf
 	fs.BoolVar(&t.insecure, "insecure", false, fmt.Sprintf("Skip TLS certificate verification (default %v)", d.Insecure))
 	fs.UintVar(&t.breakerFailures, "breaker-failures", 0, fmt.Sprintf("Consecutive router failures that trip the circuit breaker (default %d)", d.BreakerFailures))
 	fs.DurationVar(&t.breakerCooldown, "breaker-cooldown", 0, fmt.Sprintf("Cooldown before the circuit breaker half-opens (default %s)", d.BreakerCooldown))
+	fs.DurationVar(&t.collectTimeout, "collect-timeout", 0, fmt.Sprintf("Budget for one scrape's collection (default %s; keep it below Prometheus's scrape_timeout, so a dead router is reported as ikuai_up=0 instead of a client-side scrape timeout)", d.CollectTimeout))
 	fs.StringVar(&t.configPath, "config", "", "Path to a YAML config file (env and explicit flags override its values)")
 
 	return map[string]func(*Config){
@@ -214,6 +232,7 @@ func (t *flagTargets) register(fs *flag.FlagSet, d Config) map[string]func(*Conf
 		"insecure":         func(c *Config) { c.Insecure = t.insecure },
 		"breaker-failures": func(c *Config) { c.BreakerFailures = t.breakerFailures },
 		"breaker-cooldown": func(c *Config) { c.BreakerCooldown = t.breakerCooldown },
+		"collect-timeout":  func(c *Config) { c.CollectTimeout = t.collectTimeout },
 		// -config 只用于装配本身，不进 Config（配置文件的路径不该被下游
 		// 当成运行期配置读走）。
 		"config": func(*Config) {},

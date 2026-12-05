@@ -44,7 +44,18 @@ func logAPIError(ctx context.Context, msg string, err error) {
 }
 
 const (
-	defaultTimeout = 15 * time.Second
+	// defaultCollectTimeout bounds the collection of one scrape.
+	//
+	// It has to stay BELOW Prometheus's default scrape_timeout (10s): a
+	// router that stops answering would otherwise push the scrape past
+	// the client's deadline, and the scrape would fail client-side — read
+	// as "the exporter is down" instead of "the router is unreachable"
+	// (ikuai_up=0). At 9s the exporter answers in time and says what is
+	// actually wrong.
+	//
+	// Operators who raised Prometheus's scrape_timeout (a slow router
+	// needs it) can raise this with -collect-timeout to match.
+	defaultCollectTimeout = 9 * time.Second
 
 	// clientPageSize is the per-page size requested from the paged
 	// /monitoring/clients-online endpoint.
@@ -126,10 +137,50 @@ type v4OnlineUser struct {
 // connection counters and totals (a point value, unlike the /connections
 // timeseries endpoint).
 type v4SystemStream struct {
-	ConnectNum int `json:"connect_num"`
-	TCP        int `json:"tcp_connect_num"`
-	UDP        int `json:"udp_connect_num"`
-	ICMP       int `json:"icmp_connect_num"`
+	ConnectNum flexInt `json:"connect_num"`
+	TCP        int     `json:"tcp_connect_num"`
+	UDP        int     `json:"udp_connect_num"`
+	ICMP       int     `json:"icmp_connect_num"`
+}
+
+// flexInt reads an integer the firmware may send as a JSON number or as a
+// string.
+//
+// The v4 API is not consistent about this: /monitoring/interfaces-status
+// sends connect_num as a string ("42") while /monitoring/clients-online sends
+// it as a number. A plain int field does not merely lose that one value —
+// the WHOLE page fails to decode, and with it every metric of that lane.
+//
+// A value that is not a number at all is reported as "not available" rather
+// than as an error: one odd field must not cost the lane everything else on
+// the page. The caller then leaves the metric out instead of reporting a
+// value that was never measured.
+type flexInt struct {
+	value int
+	ok    bool
+}
+
+// UnmarshalJSON accepts a JSON number or a numeric string.
+func (f *flexInt) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	if s == "null" {
+		*f = flexInt{}
+		return nil
+	}
+	s = strings.Trim(s, string('"'))
+	s = strings.TrimSpace(s)
+	if s == "" {
+		*f = flexInt{}
+		return nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		// Not a number: the value is simply not available.
+		*f = flexInt{}
+		return nil
+	}
+	*f = flexInt{value: n, ok: true}
+	return nil
 }
 
 // v4SystemData mirrors /monitoring/system's data object.
@@ -154,14 +205,14 @@ type v4IFaceCheck struct {
 }
 
 type v4IFaceStream struct {
-	Interface  string `json:"interface"`
-	IPAddr     string `json:"ip_addr"`
-	Comment    string `json:"comment"`
-	TotalUp    int64  `json:"total_up"`
-	TotalDown  int64  `json:"total_down"`
-	Upload     int64  `json:"upload"`
-	Download   int64  `json:"download"`
-	ConnectNum string `json:"connect_num"`
+	Interface  string  `json:"interface"`
+	IPAddr     string  `json:"ip_addr"`
+	Comment    string  `json:"comment"`
+	TotalUp    int64   `json:"total_up"`
+	TotalDown  int64   `json:"total_down"`
+	Upload     int64   `json:"upload"`
+	Download   int64   `json:"download"`
+	ConnectNum flexInt `json:"connect_num"`
 }
 
 // v4InterfacesData mirrors /monitoring/interfaces-status data object.
@@ -210,16 +261,16 @@ type v4InterfacesPhysicalData struct {
 
 // v4Client mirrors one entry of /monitoring/clients-online.
 type v4Client struct {
-	Mac        string `json:"mac"`
-	Hostname   string `json:"hostname"`
-	IPAddr     string `json:"ip_addr"`
-	Interface  string `json:"interface"`
-	Comment    string `json:"comment"`
-	TotalUp    int64  `json:"total_up"`
-	TotalDown  int64  `json:"total_down"`
-	Upload     int64  `json:"upload"`
-	Download   int64  `json:"download"`
-	ConnectNum int    `json:"connect_num"`
+	Mac        string  `json:"mac"`
+	Hostname   string  `json:"hostname"`
+	IPAddr     string  `json:"ip_addr"`
+	Interface  string  `json:"interface"`
+	Comment    string  `json:"comment"`
+	TotalUp    int64   `json:"total_up"`
+	TotalDown  int64   `json:"total_down"`
+	Upload     int64   `json:"upload"`
+	Download   int64   `json:"download"`
+	ConnectNum flexInt `json:"connect_num"`
 }
 
 // Collector fetches metrics from the iKuai v4 REST API using a Bearer token.
@@ -231,6 +282,8 @@ type Collector struct {
 	router     string // value of the "router" label
 	client     *ikuaiapi.Client
 	monitoring *service.MonitoringService
+	// collectTimeout bounds one scrape's collection.
+	collectTimeout time.Duration
 
 	up      *prometheus.Desc
 	uptime  *prometheus.Desc
@@ -296,10 +349,29 @@ type Collector struct {
 	devConns     *prometheus.Desc
 }
 
+// Option customises a Collector.
+type Option func(*Collector)
+
+// WithCollectTimeout sets the budget for one scrape's collection.
+//
+// It has to stay below Prometheus's scrape_timeout: a router that stops
+// answering must not push the scrape past the client's deadline, or the
+// failure is reported as "the exporter is down" instead of "the router is
+// unreachable" (ikuai_up=0).
+//
+// A value that is not positive is ignored — the collector keeps its default.
+func WithCollectTimeout(d time.Duration) Option {
+	return func(c *Collector) {
+		if d > 0 {
+			c.collectTimeout = d
+		}
+	}
+}
+
 // NewCollector builds a v4-only collector wired to the given SDK client.
 // router is the value used for the "router" label on every series; pass an
 // empty string to omit the dimension (legacy single-instance behaviour).
-func NewCollector(ns, router string, client *ikuaiapi.Client) *Collector {
+func NewCollector(ns, router string, client *ikuaiapi.Client, opts ...Option) *Collector {
 	api := service.NewAPIClient(client)
 	// lbl builds a Desc whose label set always ends with "router".
 	lbl := func(name, help string, labels ...string) *prometheus.Desc {
@@ -311,10 +383,11 @@ func NewCollector(ns, router string, client *ikuaiapi.Client) *Collector {
 		return prometheus.NewDesc(prometheus.BuildFQName(ns, "", name), help, []string{"router"}, nil)
 	}
 
-	return &Collector{
-		router:     router,
-		client:     client,
-		monitoring: api.Monitoring(),
+	c := &Collector{
+		router:         router,
+		client:         client,
+		monitoring:     api.Monitoring(),
+		collectTimeout: defaultCollectTimeout,
 
 		up:      lblN("up", "1 if the router's /monitoring/system endpoint responded successfully, 0 otherwise"),
 		uptime:  lblN("uptime_seconds", "Router uptime in seconds"),
@@ -379,6 +452,10 @@ func NewCollector(ns, router string, client *ikuaiapi.Client) *Collector {
 
 		laneCounts: map[string]uint64{},
 	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
 func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
@@ -465,7 +542,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), c.collectTimeout)
 	defer cancel()
 
 	slots := c.collectLanes(ctx)
@@ -900,8 +977,8 @@ func (c *Collector) collectSystem(emit emitter, s *v4SystemData) {
 
 	// Connection counters from sysinfo.stream (point value, not the timeseries
 	// /monitoring/connections endpoint).
-	if s.Stream.ConnectNum > 0 {
-		emit(gauge(c.connections, float64(s.Stream.ConnectNum), c.router))
+	if s.Stream.ConnectNum.ok && s.Stream.ConnectNum.value > 0 {
+		emit(gauge(c.connections, float64(s.Stream.ConnectNum.value), c.router))
 		if s.Stream.TCP > 0 {
 			emit(gauge(c.connectionsProto, float64(s.Stream.TCP), c.r("tcp")...))
 		}
@@ -1110,7 +1187,12 @@ func (c *Collector) collectIfaces(emit emitter, checks []v4IFaceCheck, streams [
 		emit(counter(c.ifaceDlTotal, float64(s.TotalDown), c.r(iface, ipAddr, comment)...))
 		emit(gauge(c.ifaceUploadSpeed, float64(s.Upload), c.r(iface, ipAddr, comment)...))
 		emit(gauge(c.ifaceDlSpeed, float64(s.Download), c.r(iface, ipAddr, comment)...))
-		emit(gauge(c.ifaceConns, float64(parseConnectNum(s.ConnectNum)), c.r(iface, ipAddr, comment)...))
+		// A connect_num the firmware did not report is not "zero
+		// connections" — the metric is left out rather than reporting a
+		// value that was never measured.
+		if s.ConnectNum.ok {
+			emit(gauge(c.ifaceConns, float64(s.ConnectNum.value), c.r(iface, ipAddr, comment)...))
+		}
 	}
 }
 
@@ -1123,7 +1205,9 @@ func (c *Collector) collectClients(emit emitter, devices []v4Client) {
 		emit(counter(c.devDlTotal, float64(d.TotalDown), c.r(mac, ip)...))
 		emit(gauge(c.devUpSpeed, float64(d.Upload), c.r(mac, ip)...))
 		emit(gauge(c.devDlSpeed, float64(d.Download), c.r(mac, ip)...))
-		emit(gauge(c.devConns, float64(d.ConnectNum), c.r(mac, ip)...))
+		if d.ConnectNum.ok {
+			emit(gauge(c.devConns, float64(d.ConnectNum.value), c.r(mac, ip)...))
+		}
 	}
 }
 
@@ -1165,10 +1249,4 @@ func parsePct(s string) (float64, error) {
 		return 0, err
 	}
 	return v / 100, nil
-}
-
-// ConnectNum in IFaceStream is a string (e.g. "42").
-func parseConnectNum(s string) int {
-	n, _ := strconv.Atoi(strings.TrimSpace(s))
-	return n
 }

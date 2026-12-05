@@ -303,3 +303,33 @@ func TestLoadConfig_NamespaceMustBeAMetricPrefix(t *testing.T) {
 		}
 	}
 }
+
+// TestLoadConfig_CollectTimeout pins the collection budget.
+//
+// The default has to stay below Prometheus's default scrape_timeout (10s):
+// a router that stops answering must be reported as ikuai_up=0, not as a
+// scrape that timed out on the client side (which reads as "the exporter is
+// down" and points the operator at the wrong machine).
+func TestLoadConfig_CollectTimeout(t *testing.T) {
+	cfg, err := loadConfig([]string{"-token", "t"}, os.Stderr)
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.CollectTimeout != 9*time.Second {
+		t.Errorf("collect timeout = %s, want 9s (below Prometheus's default 10s scrape_timeout)", cfg.CollectTimeout)
+	}
+
+	cfg, err = loadConfig([]string{"-token", "t", "-collect-timeout", "20s"}, os.Stderr)
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.CollectTimeout != 20*time.Second {
+		t.Errorf("collect timeout = %s, want 20s", cfg.CollectTimeout)
+	}
+
+	for _, bad := range []string{"0s", "-1s", "10m"} {
+		if _, err := loadConfig([]string{"-token", "t", "-collect-timeout", bad}, os.Stderr); err == nil {
+			t.Errorf("collect timeout %q was accepted; want a configuration error", bad)
+		}
+	}
+}

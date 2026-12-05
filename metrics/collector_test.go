@@ -497,20 +497,45 @@ func TestParsePct(t *testing.T) {
 	}
 }
 
-func TestParseConnectNum(t *testing.T) {
+// TestFlexIntAcceptsBothShapes pins the tolerant decoding of the firmware's
+// numeric fields.
+//
+// The v4 API sends connect_num as a string on /monitoring/interfaces-status
+// and as a number on /monitoring/clients-online. A plain int field does not
+// merely lose that one value: the WHOLE page fails to decode, and the lane
+// goes down with it.
+//
+// A value that is not a number at all reads as "not available" rather than as
+// an error — one odd field must not cost the lane the rest of the page.
+func TestFlexIntAcceptsBothShapes(t *testing.T) {
+	type wrapper struct {
+		ConnectNum flexInt `json:"connect_num"`
+	}
 	tests := []struct {
-		in   string
-		want int
+		name   string
+		in     string
+		want   int
+		wantOK bool
 	}{
-		{"42", 42},
-		{"", 0},
-		{"  7  ", 7},
-		{"abc", 0},
+		{"number", `{"connect_num":42}`, 42, true},
+		{"numeric string", `{"connect_num":"42"}`, 42, true},
+		{"padded numeric string", `{"connect_num":" 7 "}`, 7, true},
+		{"empty string", `{"connect_num":""}`, 0, false},
+		{"null", `{"connect_num":null}`, 0, false},
+		{"not a number", `{"connect_num":"abc"}`, 0, false},
+		{"field absent", `{}`, 0, false},
 	}
 	for _, tt := range tests {
-		if got := parseConnectNum(tt.in); got != tt.want {
-			t.Errorf("parseConnectNum(%q) = %v, want %v", tt.in, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			var got wrapper
+			if err := json.Unmarshal([]byte(tt.in), &got); err != nil {
+				t.Fatalf("unmarshal %s: %v", tt.in, err)
+			}
+			if got.ConnectNum.value != tt.want || got.ConnectNum.ok != tt.wantOK {
+				t.Errorf("flexInt(%s) = {value:%d ok:%v}, want {value:%d ok:%v}",
+					tt.in, got.ConnectNum.value, got.ConnectNum.ok, tt.want, tt.wantOK)
+			}
+		})
 	}
 }
 
