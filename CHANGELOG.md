@@ -1,5 +1,51 @@
 # Changelog
 
+## v1.5.3
+
+### Added
+
+- **采集预算可配**（`-collect-timeout` / `IKUAI_COLLECT_TIMEOUT` / `collect_timeout`）：
+  单次 scrape 的采集预算，默认 **9s**，区间 (0, 5m]。
+  ⇒ **为什么需要**：exporter 原来的预算是 15s，而 Prometheus 的默认
+    `scrape_timeout` 是 10s——路由器挂死时抓取必然在客户端侧超时，Prometheus
+    记为「抓取失败」、`up{job="ikuai"}` 变 0，仓库自带的 `IkuaiExporterDown`
+    （采集机挂了）被误触发，而真正该响的 `IkuaiRouterUnreachable`（路由器不可达）
+    根本没机会响——排查方向被带到错的机器上。
+  ⇒ 默认预算降到 9s（短于 10s）：路由器挂死时 exporter 赶在超时前给出
+    `ikuai_up=0`，抓取成功、告警指向正确。
+  ⇒ 调过 `scrape_timeout` 的场景（路由器本来就慢）用 `-collect-timeout` 跟着调。
+
+### Fixed
+
+- **固件数值形态不一致会整条采集路死掉**：`connect_num` 在
+  `/monitoring/interfaces-status` 是字符串（`"42"`），在
+  `/monitoring/clients-online` 是数字——固件在两个端点上的形态并不总是一致。
+  原来的 `int` / `string` 字段遇到另一种形态时**整页解码失败**，该采集路直接
+  死掉：客户端路的全部设备指标消失、接口路的全部接口指标消失。
+  复现（mock）：clients 端点回 `"connect_num":"3"` ⇒ 解码报错
+  `cannot unmarshal string into Go struct field ... of type int`，整条路没有指标。
+  ⇒ 改用容错解码（数字或数字字符串都收）；无法解析的值记为「没有这个读数」，
+    而不是让整页失败。
+
+- **没上报的连接数被当成 0 发布**：`connect_num` 缺失时原来发 0——0 的含义是
+  「测了，确实没有」，缺失的含义是「不知道」，两者在看板上长得一样。
+  ⇒ 缺失就不发这条指标（与 WAN 质量路「字段缺失不发指标」的口径一致）。
+
+### Changed
+
+- **HTTP 服务的写超时与空闲超时**：此前只有 `ReadHeaderTimeout`，一个只连上
+  不发请求头的客户端能一直占着连接，响应写不出去时也没有上限。现在加上
+  `WriteTimeout`（30s）与 `IdleTimeout`（60s）。
+
+- **k8s 清单的 readiness 指向 `/live` 而不是 `/ready`**：NotReady 的 Pod 会被
+  移出 Service 端点，而 ServiceMonitor 只抓就绪的 Pod——路由器一挂，抓取目标
+  就消失了，「路由器不可达」这条告警反而永远不响。exporter 的职责就是在路由器
+  挂掉时把这件事报出来，所以 Pod 的就绪状态不应依赖路由器；路由器的健康由
+  `ikuai_up` 与 `IkuaiRouterUnreachable` 负责。`/ready` 端点保留（人工排查用）。
+
+### 测试
+
+- 新增 6 条回归测试：固件形态容错 3 条、采集预算 1 条、配置 1 条、flexInt 解码 1 条。
 ## v1.5.2
 
 ### Fixed
