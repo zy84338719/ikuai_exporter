@@ -724,7 +724,9 @@ func (c *Collector) collectPhysicalLane(ctx context.Context) (laneResult, error)
 //   - the router's own row count is reached — the authoritative one, and the
 //     only one that survives a router which caps the page size below the
 //     limit we ask for (it then answers with a short page that is NOT the
-//     end of the collection);
+//     end of the collection). The count is compared against the ROWS the
+//     router sent, not against the number of distinct devices: the two
+//     differ as soon as a router lists one MAC twice;
 //   - a page comes back empty;
 //   - a full page adds nothing new — the router is answering with the same
 //     collection no matter which page is asked for, and walking to the page
@@ -743,6 +745,10 @@ func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, erro
 	index := make(map[string]int)
 	// total is the router's own row count, when it reports one.
 	total := 0
+	// rows counts the rows the router sent, folded ones included. The
+	// router counts its list by rows, so that is what its total is
+	// compared against.
+	rows := 0
 	// prevPage holds the devices of the previous page, to recognise a
 	// router that keeps answering with the same one.
 	var prevPage map[string]bool
@@ -776,6 +782,7 @@ func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, erro
 			total = pageTotal
 		}
 
+		rows += len(batch)
 		pageKeys := make(map[string]bool, len(batch))
 		for _, d := range batch {
 			key := clientKey(d)
@@ -813,7 +820,14 @@ func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, erro
 		if total > 0 {
 			// The router's own count is authoritative — keep walking until
 			// it is reached, even when the page came back short.
-			if len(out) >= total {
+			//
+			// The count is about ROWS, so it is compared against the rows
+			// the router sent. Comparing it against the number of
+			// distinct devices instead never reaches the count when a
+			// router lists one MAC twice: the walk then asked for a
+			// second page the router had already answered in full, and
+			// logged a false "the router ignores the page parameter".
+			if rows >= total {
 				return out, nil
 			}
 			continue
@@ -843,14 +857,23 @@ func sameKeySet(a, b map[string]bool) bool {
 
 // clientKey identifies a device across pages.
 //
-// The MAC is the identity the rest of the exporter uses (the device series
-// are keyed by mac + ip_addr). A row without a MAC falls back to the address
-// it was seen at, so two such rows are not folded into one.
+// The key is the pair the device series are labelled with: the MAC and the
+// address.
+//
+// A router can list the same MAC twice, once per address — observed on a
+// real router, one client holding two leases. Those are two entries with
+// two different label sets, so folding them into one dropped a row of
+// traffic from the scrape surface and pulled the device count below the
+// number of entries the router lists.
+//
+// The pair is also the smallest key that keeps the scrape surface free of
+// duplicates: the traffic series carry (mac, ip_addr), so two rows sharing
+// that pair are the same series and have to be folded. The old key (the
+// MAC alone) was stricter than that — and left two rows with an empty MAC
+// and the same address unfolded, which is exactly the duplicate that
+// breaks the whole gather.
 func clientKey(d v4Client) string {
-	if d.Mac != "" {
-		return "mac:" + strings.ToLower(d.Mac)
-	}
-	return "ip:" + d.IPAddr + "|if:" + d.Interface
+	return strings.ToLower(d.Mac) + "|" + d.IPAddr
 }
 
 // decodeClientPage peels whichever wrapping shape the router used. The v4 API

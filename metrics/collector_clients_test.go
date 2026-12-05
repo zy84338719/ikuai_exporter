@@ -152,6 +152,40 @@ func TestClientsOnlineDuplicateSeriesDoNotBreakTheScrape(t *testing.T) {
 	}
 }
 
+// TestClientsOnlineEmptyMacSameAddressFolds pins that two rows without a MAC
+// but with the same address are one series.
+//
+// The device series are labelled (mac, ip_addr) - the traffic ones most of
+// all. Two rows sharing that pair produce the SAME label set, and the
+// Prometheus registry rejects a family that carries one label set twice: it
+// reports a gather error, and the default handler turns that into a 500 for
+// the whole /metrics response.
+//
+// So a router listing one client twice without a MAC used to take down every
+// series of the exporter. Rows are folded by (mac, ip_addr) now - the pair
+// the series actually carry.
+func TestClientsOnlineEmptyMacSameAddressFolds(t *testing.T) {
+	row := func(iface string) string {
+		return `{"mac":"","hostname":"","ip_addr":"192.168.1.7","interface":"` + iface + `",` +
+			`"comment":"","total_up":1,"total_down":2,"upload":0,"download":0,"connect_num":0}`
+	}
+	srv := clientsServer(t, func(page, _ int) string {
+		if page > 1 {
+			return `{"code":0,"results":{"clients_online_data":[],"clients_online_total":2}}`
+		}
+		return `{"code":0,"results":{"clients_online_data":[` + row("lan1") + `,` + row("lan2") + `],` +
+			`"clients_online_total":2}}`
+	})
+
+	c := NewCollector("ikuai", "r1", newTestClient(t, srv))
+	if err := gatherErr(t, c); err != nil {
+		t.Fatalf("gather failed on rows sharing the same (mac, ip): %v", err)
+	}
+	if got := devicesOnlineTotal(t, collectValues(t, c)); got != 1 {
+		t.Errorf("devices_online_total = %v, want 1 (the same series, listed twice)", got)
+	}
+}
+
 // TestClientsOnlineRouterIgnoringPagingStops bounds the walk when the router
 // ignores the page parameter and keeps answering with the whole collection.
 //
