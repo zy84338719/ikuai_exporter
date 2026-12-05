@@ -178,3 +178,38 @@ func TestClientsOnlineRouterIgnoringPagingStops(t *testing.T) {
 		t.Errorf("the walk made %d requests against a router that ignores paging; want at most 3", requests)
 	}
 }
+
+// TestClientsOnlineRepeatedPageStopsEvenWithRowCount pins the walk against a
+// router that honours the limit but ignores the page parameter, answers with
+// fewer rows than the limit and still reports a row count.
+//
+// The "no progress" stop used to require a FULL page, so a router that caps
+// the page size below the limit never triggered it: every page carried the
+// same devices, the row count was never reached, and the walk ran to the
+// 100-page cap — a hundred requests per scrape (the pre-fix code stopped
+// after one).
+func TestClientsOnlineRepeatedPageStopsEvenWithRowCount(t *testing.T) {
+	const perPage = 20
+
+	var requests int
+	srv := clientsServer(t, func(page, _ int) string {
+		requests++
+		var items []string
+		for i := 0; i < perPage; i++ {
+			items = append(items, clientRow(fmt.Sprintf("aa:bb:cc:00:00:%02x", i), i))
+		}
+		// The same page every time, plus a row count that says there are
+		// more devices than the router is willing to page through.
+		return fmt.Sprintf(`{"code":0,"results":{"clients_online_data":[%s],"clients_online_total":45}}`,
+			strings.Join(items, ","))
+	})
+
+	c := NewCollector("ikuai", "r1", newTestClient(t, srv))
+	got := devicesOnlineTotal(t, collectValues(t, c))
+	if got != perPage {
+		t.Errorf("devices_online_total = %v, want %v (the router only ever serves one page)", got, perPage)
+	}
+	if requests > 3 {
+		t.Errorf("the walk made %d requests against a router that repeats its page; want at most 3", requests)
+	}
+}

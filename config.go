@@ -102,6 +102,11 @@ func (c *Config) validate() error {
 	if c.Namespace == "" {
 		problems = append(problems,
 			"namespace: 缺失 / missing（留空会让指标名变成 _up 之类）")
+	} else if !validNamespace(c.Namespace) {
+		problems = append(problems, fmt.Sprintf(
+			"namespace: %q 非法 / invalid（只能是字母、数字和下划线，且不能以数字开头；"+
+				"否则指标名会被静默改写成下划线形式，告警规则会全部失配）",
+			c.Namespace))
 	}
 	if c.BreakerFailures < minBreakerFailures || c.BreakerFailures > maxBreakerFailures {
 		problems = append(problems, fmt.Sprintf(
@@ -117,6 +122,35 @@ func (c *Config) validate() error {
 		return nil
 	}
 	return &ConfigError{Problems: problems}
+}
+
+// validNamespace reports whether ns can be used as a Prometheus metric name
+// prefix.
+//
+// Metric names are [a-zA-Z_:][a-zA-Z0-9_:]*; the exporter only needs the
+// conservative subset (letters, digits, underscore).
+//
+// A namespace outside that set does not fail loudly — the exposition
+// encoder rewrites the offending character as an underscore, so
+// "-namespace ikuai-exporter" silently exposes ikuai_exporter_up: a
+// different name than the one configured, and a different name than the
+// shipped alert rules match on (they would never fire).
+func validNamespace(ns string) bool {
+	if ns == "" {
+		return false
+	}
+	for i, r := range ns {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '_':
+		case r >= '0' && r <= '9':
+			if i == 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // defaultConfig 返回带 default tag 的缺省配置——缺省源只有一个，

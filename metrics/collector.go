@@ -666,6 +666,9 @@ func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, erro
 	index := make(map[string]int)
 	// total is the router's own row count, when it reports one.
 	total := 0
+	// prevPage holds the devices of the previous page, to recognise a
+	// router that keeps answering with the same one.
+	var prevPage map[string]bool
 
 	for page := 1; page <= maxClientPages; page++ {
 		raw, err := c.monitoring.QueryMonitoringClientsOnline(ctx, &service.MonitoringClientsOnlineQueryOptions{
@@ -696,9 +699,10 @@ func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, erro
 			total = pageTotal
 		}
 
-		added := 0
+		pageKeys := make(map[string]bool, len(batch))
 		for _, d := range batch {
 			key := clientKey(d)
+			pageKeys[key] = true
 			if i, ok := index[key]; ok {
 				// The same device again: keep the newer row (a later page
 				// is the fresher one) and count it once.
@@ -707,20 +711,28 @@ func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, erro
 			}
 			index[key] = len(out)
 			out = append(out, d)
-			added++
 		}
 
 		// An empty page ends the collection.
 		if len(batch) == 0 {
 			return out, nil
 		}
-		// A full page that adds nothing new means the router ignores the
-		// page parameter: every page is the same collection.
-		if added == 0 && len(batch) >= clientPageSize {
+		// A page that carries the same devices as the previous one means
+		// the router answers with the same collection no matter which page
+		// is asked for — the page parameter is being ignored.
+		//
+		// The comparison is on the DEVICES, not on the page length: a
+		// router that caps the page size below the limit we ask for
+		// answers with short pages, and a short page says nothing by
+		// itself (the row count decides that). Requiring a FULL page here
+		// let such a router walk all the way to the page cap — a hundred
+		// requests per scrape.
+		if prevPage != nil && sameKeySet(prevPage, pageKeys) {
 			log.CtxWarn(ctx, "clients-online paging made no progress; the router appears to ignore the page parameter",
 				"page", page, "collected", len(out))
 			return out, nil
 		}
+		prevPage = pageKeys
 		if total > 0 {
 			// The router's own count is authoritative — keep walking until
 			// it is reached, even when the page came back short.
@@ -737,6 +749,19 @@ func (c *Collector) fetchAllOnlineClients(ctx context.Context) ([]v4Client, erro
 	log.CtxWarn(ctx, "clients-online paging hit the page cap; client list may be truncated",
 		"pages", maxClientPages, "page_size", clientPageSize, "collected", len(out))
 	return out, nil
+}
+
+// sameKeySet reports whether two pages carry the same devices.
+func sameKeySet(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
 }
 
 // clientKey identifies a device across pages.
@@ -1110,15 +1135,19 @@ func (c *Collector) HealthCheck(ctx context.Context) error {
 }
 
 // ToHTTPS ensures the address uses https:// (v4 REST API requires HTTPS).
+//
+// The scheme is compared case-insensitively: it is case-insensitive per
+// RFC 3986, and comparing it as-is turned a pasted "HTTPS://host" into
+// "https://HTTPS://host" — an address nothing can connect to.
 func ToHTTPS(addr string) string {
 	addr = strings.TrimRight(addr, "/")
-	if strings.HasPrefix(addr, "http://") {
-		return "https://" + addr[7:]
+	if len(addr) >= len("https://") && strings.EqualFold(addr[:len("https://")], "https://") {
+		return "https://" + addr[len("https://"):]
 	}
-	if !strings.HasPrefix(addr, "https://") {
-		return "https://" + addr
+	if len(addr) >= len("http://") && strings.EqualFold(addr[:len("http://")], "http://") {
+		return "https://" + addr[len("http://"):]
 	}
-	return addr
+	return "https://" + addr
 }
 
 func gauge(desc *prometheus.Desc, val float64, labels ...string) prometheus.Metric {

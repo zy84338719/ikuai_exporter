@@ -462,6 +462,11 @@ func TestToHTTPS(t *testing.T) {
 		{"https://router.lan", "https://router.lan"},
 		{"192.168.1.1", "https://192.168.1.1"},
 		{"http://1.2.3.4/", "https://1.2.3.4"},
+		// The scheme is case-insensitive per RFC 3986; a pasted address
+		// must not end up as "https://HTTPS://host".
+		{"HTTPS://192.168.1.1", "https://192.168.1.1"},
+		{"Http://router.lan", "https://router.lan"},
+		{"HTTPS://1.2.3.4/", "https://1.2.3.4"},
 	}
 	for _, tt := range tests {
 		if got := ToHTTPS(tt.in); got != tt.want {

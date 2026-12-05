@@ -262,3 +262,44 @@ func TestLoadConfig_RejectsInvalidListenAndPath(t *testing.T) {
 		})
 	}
 }
+
+// TestLoadConfig_NamespaceMustBeAMetricPrefix pins the namespace rules.
+//
+// A namespace that is not a legal metric-name prefix does not fail loudly:
+// the exposition encoder rewrites the offending character as an underscore,
+// so "-namespace ikuai-exporter" silently exposes ikuai_exporter_up — a
+// different name than the one configured, and a different name than the
+// shipped alert rules match on (they would never fire).
+func TestLoadConfig_NamespaceMustBeAMetricPrefix(t *testing.T) {
+	invalid := []string{
+		"ikuai-exporter", // a dash is not a legal metric-name character
+		"ikuai exporter", // a space
+		"ikuai.exporter", // a dot
+		"2ikuai",         // a leading digit
+	}
+	for _, ns := range invalid {
+		_, err := loadConfig([]string{"-token", "t", "-namespace", ns}, os.Stderr)
+		if err == nil {
+			t.Errorf("namespace %q was accepted; want a configuration error", ns)
+			continue
+		}
+		var ce *ConfigError
+		if !errors.As(err, &ce) {
+			t.Fatalf("want *ConfigError, got %T", err)
+		}
+		if !strings.Contains(strings.Join(ce.Problems, "|"), "namespace") {
+			t.Errorf("problems = %v, want namespace mentioned", ce.Problems)
+		}
+	}
+
+	for _, ns := range []string{"ikuai", "ikuai_home", "IKUAI2", "a"} {
+		cfg, err := loadConfig([]string{"-token", "t", "-namespace", ns}, os.Stderr)
+		if err != nil {
+			t.Errorf("namespace %q was rejected: %v", ns, err)
+			continue
+		}
+		if cfg.Namespace != ns {
+			t.Errorf("namespace = %q, want %q", cfg.Namespace, ns)
+		}
+	}
+}
