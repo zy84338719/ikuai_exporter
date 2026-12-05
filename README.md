@@ -139,13 +139,13 @@ ikuai_exporter -config /etc/ikuai/config.yaml
 路由器外呼走 `oekit/httpx` 的传输层，熔断挂在传输层上：
 
 - 连续失败 `-breaker-failures` 次（默认 3）后熔断打开，后续请求**立即失败**
-  （`ErrCircuitOpen`），不再等路由器的超时——scrape 因此不会被挂死的路由器拖满 15s
+  （`ErrCircuitOpen`），不再等路由器的超时——scrape 因此不会被挂死的路由器拖满 9s
   采集超时，`ikuai_up` 快速变 0。
 - 熔断打开 `-breaker-cooldown`（默认 30s）后半开，只放一个探测请求；探测成功即回到
   闭态。中间成功一次会清零连续失败计数，不会误跳闸。
 - 5xx 计入熔断失败统计（但不外抛），4xx 不算失败。
 - 熔断打开后 ikuai-api 自带的重试引擎仍会退避重试（httpx 侧不重复开重试），实测
-  一次 scrape 在 0.7s 量级失败——远小于 15s 采集超时。
+  一次 scrape 在 0.7s 量级失败——远小于 9s 采集超时。
 
 传输层同时暴露这些指标（`<ns>` 与 `-namespace` 一致）：
 

@@ -28,5 +28,5 @@ spec:
   metricsPath: /metrics
   scrapeInterval: 30s
   # scrapeTimeout 应略大于 exporter 的正常响应时间。exporter 内部的采集
-  # 预算是 15s（defaultTimeout），路由器挂死时熔断会让它快速失败。
+  # 预算是 9s（defaultCollectTimeout），路由器挂死时熔断会让它快速失败。
   scrapeTimeout: 10s

@@ -29,7 +29,7 @@ func newTestConfig() *Config {
 // TestRouterTransport_BreakerFailsFast 连续失败触发开闸后，请求立即以
 // ErrCircuitOpen 失败——远快于采集超时。
 //
-// 这条是熔断的收益面：路由器挂死时 scrape 不该被 15s 超时拖满。
+// 这条是熔断的收益面：路由器挂死时 scrape 不该被 9s 采集超时拖满。
 func TestRouterTransport_BreakerFailsFast(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -129,7 +129,7 @@ func TestRouterTransport_TLSVerificationOn(t *testing.T) {
 }
 
 // TestScrapeFailsFastWhenRouterDead 端到端：路由器持续 500 时，熔断打开后
-// scrape 必须快速返回且 up=0——不被 15s 采集超时拖满。
+// scrape 必须快速返回且 up=0——不被 9s 采集超时拖满。
 func TestScrapeFailsFastWhenRouterDead(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -181,7 +181,7 @@ func TestScrapeFailsFastWhenRouterDead(t *testing.T) {
 		t.Fatalf("up = %v, want 0 while the router is failing", up)
 	}
 
-	// 后续 scrape：熔断已开，必须快速失败（远小于 15s 采集超时）。
+	// 后续 scrape：熔断已开，必须快速失败（远小于 9s 采集超时）。
 	up, elapsed := scrape()
 	if up != 0 {
 		t.Fatalf("up = %v, want 0", up)
